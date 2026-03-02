@@ -8,6 +8,7 @@
 #include "Gfx/GfxContext.h"
 #include "Gfx/DX11/DX11Device.h"
 #include "Gfx/DX11/DX11Shader.h"
+#include "Gfx/DX11/DX11Buffer.h"
 
 #include <stdlib.h>
 #include <time.h>
@@ -154,10 +155,26 @@ namespace DemoParticles
         ctx->UpdateConstantBuffer(m_modelToEmitConstantBuffer.get(), &m_modelToEmitConstantBufferData, sizeof(m_modelToEmitConstantBufferData));
         ctx->UpdateConstantBuffer(m_skinnedConstantBuffer.get(), &m_skinnedConstantBufferData, sizeof(m_skinnedConstantBufferData));
 
-        //begin at slot 2 because we have 1 RT and 1 depth, and UAV slots start after RTs
-        //particle append UAV with initialCount=0, indirect args UAV with initialCount=-1 (preserve)
-        ctx->BindComputeUAV(2, m_particleBuffer.get(), /*appendMode=*/true, /*initialCount=*/0);
-        ctx->BindComputeUAV(3, m_indirectDispatchArgsBuffer.get(), /*appendMode=*/false, /*initialCount=*/(uint32_t)-1);
+        // Graphics-pipeline UAVs (PS register u2, u3) must be bound via
+        // OMSetRenderTargetsAndUnorderedAccessViews, NOT CSSetUnorderedAccessViews.
+        // UAV start slot = 2, after the 1 RTV (slot 0) and leaving slot 1 unused.
+        {
+            auto* dr  = static_cast<DX11Device*>(m_gfxDevice)->GetDeviceResources();
+            ID3D11RenderTargetView* backRTV = dr->GetRenderTargetView();
+            ID3D11DepthStencilView* backDSV = dr->GetDepthStencilView();
+
+            auto* particleDX11  = static_cast<DX11Buffer*>(m_particleBuffer.get());
+            auto* indirectDX11  = static_cast<DX11Buffer*>(m_indirectDispatchArgsBuffer.get());
+            ID3D11UnorderedAccessView* uavs[2] = {
+                particleDX11->m_appendUAV.Get(),  // u2 — particle append
+                indirectDX11->m_uav.Get()          // u3 — indirect args counter
+            };
+            UINT initialCounts[2] = { 0, (UINT)-1 };
+            rawCtx->OMSetRenderTargetsAndUnorderedAccessViews(
+                1, &backRTV, backDSV,
+                2, 2, uavs, initialCounts
+            );
+        }
 
         ctx->SetVertexShader(m_modelVS.get());
         ctx->BindConstantBuffer(1, m_worldConstantBuffer.get(), GfxStage_VS);
@@ -196,8 +213,9 @@ namespace DemoParticles
 
         ctx->SetGeometryShader(nullptr);
 
-        ctx->UnbindComputeUAV(2);
-        ctx->UnbindComputeUAV(3);
+        // Restore back-buffer RT and unbind the graphics-pipeline UAVs.
+        // OMSetRenderTargets implicitly clears the UAV slots.
+        ctx->SetBackBufferRenderTarget();
 
         ctx->BindConstantBuffer(4, m_indirectDispatchArgsConstantBuffer.get(), GfxStage_CS);
 

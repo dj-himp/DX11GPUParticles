@@ -70,6 +70,12 @@
     <Filter Include="Extern\nfd">
       <UniqueIdentifier>{d6ade0f1-c83f-4fff-be67-1ba1ae75bdc8}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Src\Gfx">
+      <UniqueIdentifier>{f3a1c2d4-b5e6-4f78-9abc-de0123456789}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Src\Gfx\DX11">
+      <UniqueIdentifier>{e4b2d3c5-a6f7-4089-bcde-f01234567890}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Src\App.cpp">
@@ -245,6 +251,24 @@
     </ClCompile>
     <ClCompile Include="Src\Model\Bone.cpp">
       <Filter>Src\Model</Filter>
+    </ClCompile>
+    <ClCompile Include="Src\Gfx\DX11\DX11Buffer.cpp">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClCompile>
+    <ClCompile Include="Src\Gfx\DX11\DX11Context.cpp">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClCompile>
+    <ClCompile Include="Src\Gfx\DX11\DX11Device.cpp">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClCompile>
+    <ClCompile Include="Src\Gfx\DX11\DX11RenderStates.cpp">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClCompile>
+    <ClCompile Include="Src\Gfx\DX11\DX11Shader.cpp">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClCompile>
+    <ClCompile Include="Src\Gfx\DX11\DX11Texture.cpp">
+      <Filter>Src\Gfx\DX11</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -643,6 +667,42 @@
     </ClInclude>
     <ClInclude Include="Extern\nfd\nfd.h">
       <Filter>Extern\nfd</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\GfxBuffer.h">
+      <Filter>Src\Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\GfxCommon.h">
+      <Filter>Src\Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\GfxContext.h">
+      <Filter>Src\Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\GfxDevice.h">
+      <Filter>Src\Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\GfxShader.h">
+      <Filter>Src\Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\GfxTexture.h">
+      <Filter>Src\Gfx</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\DX11\DX11Buffer.h">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\DX11\DX11Context.h">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\DX11\DX11Device.h">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\DX11\DX11RenderStates.h">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\DX11\DX11Shader.h">
+      <Filter>Src\Gfx\DX11</Filter>
+    </ClInclude>
+    <ClInclude Include="Src\Gfx\DX11\DX11Texture.h">
+      <Filter>Src\Gfx\DX11</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
