@@ -1,15 +1,15 @@
 #include "pch.h"
 #include "ParticleEmitterAppendBuffer.h"
 
-#include "Common/ComputeShader.h"
+#include "Gfx/GfxContext.h"
 
 using namespace DirectX;
 using namespace DirectX::SimpleMath;
 
 namespace DemoParticles
 {
-    ParticleEmitterAppendBuffer::ParticleEmitterAppendBuffer(const DX::DeviceResources* deviceResources, std::string name)
-        : IParticleEmitter(deviceResources, name, EmitterType::ET_AppendBuffer)
+    ParticleEmitterAppendBuffer::ParticleEmitterAppendBuffer(GfxDevice* device, std::string name)
+        : IParticleEmitter(device, name, EmitterType::ET_AppendBuffer)
     {
         m_emitterConstantBufferData.maxSpawn = 500000;
         m_emitterConstantBufferData.particleOrientation = 0;
@@ -29,21 +29,19 @@ namespace DemoParticles
 
     void ParticleEmitterAppendBuffer::createDeviceDependentResources()
     {
-        m_emitFromBufferParticles = std::make_unique<ComputeShader>(m_deviceResources);
+        m_emitFromBufferParticles = m_gfxDevice->CreateComputeShader();
         m_emitFromBufferParticles->load(L"EmitParticlesFromAppendBuffer_CS.cso");
 
-        CD3D11_BUFFER_DESC emitterConstantBufferDesc(sizeof(EmitterFromBufferConstantBuffer), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&emitterConstantBufferDesc, nullptr, &m_emitterConstantBuffer)
-        );
+        GfxBufferDesc cbDesc;
+        cbDesc.byteWidth = sizeof(EmitterFromBufferConstantBuffer);
+        cbDesc.usage     = GfxBufferUsage::ConstantBuffer;
+        m_emitterConstantBuffer = m_gfxDevice->CreateBuffer(cbDesc);
 
-        DX::ThrowIfFailed(
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"Particle.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"smoke.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"particlesSheet.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"particlesSheetPerso.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"smokePerso.dds", &m_particleTexture1, &m_particleTexture1SRV)
-        );
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"Particle.dds");
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"smoke.dds");
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"particlesSheet.dds");
+        m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"particlesSheetPerso.dds");
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"smokePerso.dds");
     }
 
     void ParticleEmitterAppendBuffer::update(DX::StepTimer const& timer)
@@ -53,24 +51,25 @@ namespace DemoParticles
 
     void ParticleEmitterAppendBuffer::emit()
     {
-
         if (m_currentDelay < m_emitDelay)
             return;
 
         m_currentDelay = 0.0f;
 
-        auto context = m_deviceResources->GetD3DDeviceContext();
+        auto* ctx = m_gfxDevice->GetContext();
 
-        context->UpdateSubresource(m_emitterConstantBuffer.Get(), 0, nullptr, &m_emitterConstantBufferData, 0, 0);
-        context->CopyStructureCount(m_emitterConstantBuffer.Get(), sizeof(float) * 4, m_bufferUAV.Get());
+        ctx->UpdateConstantBuffer(m_emitterConstantBuffer.get(), &m_emitterConstantBufferData, sizeof(m_emitterConstantBufferData));
+        // Copy the append buffer's live element count into the CB at byte offset sizeof(float)*4 (=16),
+        // which maps to the second float4 field used by the shader to know how many elements to consume.
+        ctx->CopyStructureCount(m_emitterConstantBuffer.get(), sizeof(float) * 4, m_buffer);
 
-
-        m_emitFromBufferParticles->setConstantBuffer(4, m_emitterConstantBuffer);
-        m_emitFromBufferParticles->setUAV(4, m_bufferUAV);
-        m_emitFromBufferParticles->begin();
-        m_emitFromBufferParticles->startIndirect(m_indirectArgsBuffer);
-        m_emitFromBufferParticles->end();
-        m_emitFromBufferParticles->setUAV(4, nullptr);
+        ctx->BindConstantBuffer(4, m_emitterConstantBuffer.get(), GfxStage_CS);
+        // Bind the append buffer as a UAV at slot 4 (shader consumes from it)
+        ctx->BindComputeUAV(4, m_buffer, /*appendMode=*/true);
+        ctx->SetComputeShader(m_emitFromBufferParticles.get());
+        ctx->DispatchIndirect(m_indirectArgsBuffer);
+        ctx->SetComputeShader(nullptr);
+        ctx->UnbindComputeUAV(4);
     }
 
     void ParticleEmitterAppendBuffer::RenderImGui(Camera* /*camera*/)
@@ -83,7 +82,7 @@ namespace DemoParticles
             //m_emitterConstantBufferData.uvSprite = DirectX::SimpleMath::Vector4(uvTileX * 80.0f / 480.0f + 1.0f / 480.0f, uvTileY * 80.0f / 480.0f + 1.0f / 480.0f, 80.0f / 480.0f - 1.0f / 480.0f, 80.0f / 480.0f - 1.0f / 480.0f);
             m_emitterConstantBufferData.uvSprite = DirectX::SimpleMath::Vector4(m_uvTileX * 512.0f / 2048.0f, m_uvTileY * 512.0f / 2048.0f, 512.0f / 2048.0f, 512.0f / 2048.0f);
             //m_emitterConstantBufferData.uvSprite = DirectX::SimpleMath::Vector4(0.0, 0.0, 1.0, 1.0);
-            ImGui::Image((ImTextureID)m_particleTexture1SRV.Get(), ImVec2(64.0f, 64.0f), ImVec2(m_emitterConstantBufferData.uvSprite.x, m_emitterConstantBufferData.uvSprite.y), ImVec2(m_emitterConstantBufferData.uvSprite.x + m_emitterConstantBufferData.uvSprite.z, m_emitterConstantBufferData.uvSprite.y + m_emitterConstantBufferData.uvSprite.w));
+            ImGui::Image((ImTextureID)m_particleTexture1->GetNativeHandle(), ImVec2(64.0f, 64.0f), ImVec2(m_emitterConstantBufferData.uvSprite.x, m_emitterConstantBufferData.uvSprite.y), ImVec2(m_emitterConstantBufferData.uvSprite.x + m_emitterConstantBufferData.uvSprite.z, m_emitterConstantBufferData.uvSprite.y + m_emitterConstantBufferData.uvSprite.w));
 
             ImGui::DragInt("Max Spawn", (int*)&m_emitterConstantBufferData.maxSpawn, 1, 0, 10000000);
             //ImGui::DragFloat3("Position", (float*)&m_emitterConstantBufferData.position, 0.01f);

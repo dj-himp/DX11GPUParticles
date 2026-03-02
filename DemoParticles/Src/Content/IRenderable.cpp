@@ -3,16 +3,16 @@
 
 namespace DemoParticles
 {
-    
-    IRenderable::IRenderable(const DX::DeviceResources* deviceResources)
-        : m_deviceResources(deviceResources)
+
+    IRenderable::IRenderable(GfxDevice* device)
+        : m_gfxDevice(device)
     {
-       
+
     }
 
     IRenderable::~IRenderable()
     {
-        
+
     }
 
 }

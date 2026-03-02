@@ -1,16 +1,16 @@
 #include "pch.h"
 #include "ParticleEmitterCube.h"
 
-#include "Common/ComputeShader.h"
 #include "Camera/Camera.h"
+#include "Gfx/GfxContext.h"
 
 using namespace DirectX;
 using namespace DirectX::SimpleMath;
 
 namespace DemoParticles
 {
-    ParticleEmitterCube::ParticleEmitterCube(const DX::DeviceResources* deviceResources, std::string name)
-        : IParticleEmitter(deviceResources, name, EmitterType::ET_Cube)
+    ParticleEmitterCube::ParticleEmitterCube(GfxDevice* device, std::string name)
+        : IParticleEmitter(device, name, EmitterType::ET_Cube)
     {
         //m_emitDelay = 0.1f;
         m_emitterConstantBufferData.maxSpawn = 200000;
@@ -31,21 +31,19 @@ namespace DemoParticles
 
     void ParticleEmitterCube::createDeviceDependentResources()
     {
-        m_emitParticles = std::make_unique<ComputeShader>(m_deviceResources);
+        m_emitParticles = m_gfxDevice->CreateComputeShader();
         m_emitParticles->load(L"EmitParticlesCube_CS.cso");
 
-        CD3D11_BUFFER_DESC emitterConstantBufferDesc(sizeof(EmitterCubeConstantBuffer), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&emitterConstantBufferDesc, nullptr, &m_emitterConstantBuffer)
-        );
+        GfxBufferDesc cbDesc;
+        cbDesc.byteWidth = sizeof(EmitterCubeConstantBuffer);
+        cbDesc.usage     = GfxBufferUsage::ConstantBuffer;
+        m_emitterConstantBuffer = m_gfxDevice->CreateBuffer(cbDesc);
 
-        DX::ThrowIfFailed(
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"Particle.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"smoke.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"particlesSheet.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"particlesSheetPerso.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"smokePerso.dds", &m_particleTexture1, &m_particleTexture1SRV)
-        );
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"Particle.dds");
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"smoke.dds");
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"particlesSheet.dds");
+        m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"particlesSheetPerso.dds");
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"smokePerso.dds");
     }
 
     void ParticleEmitterCube::update(DX::StepTimer const& timer)
@@ -83,7 +81,7 @@ namespace DemoParticles
         m_emitterConstantBufferData.world *= Matrix::CreateRotationZ(m_rotation.z);
         m_emitterConstantBufferData.world *= Matrix::CreateTranslation(m_position);
         m_emitterConstantBufferData.world = m_emitterConstantBufferData.world.Transpose();
-        
+
     }
 
     void ParticleEmitterCube::emit()
@@ -93,15 +91,13 @@ namespace DemoParticles
             return;
         }
 
-        auto context = m_deviceResources->GetD3DDeviceContext();
-
-        context->UpdateSubresource(m_emitterConstantBuffer.Get(), 0, nullptr, &m_emitterConstantBufferData, 0, 0);
-
-        m_emitParticles->setConstantBuffer(4, m_emitterConstantBuffer);
-        m_emitParticles->begin();
+        auto* ctx = m_gfxDevice->GetContext();
+        ctx->UpdateConstantBuffer(m_emitterConstantBuffer.get(), &m_emitterConstantBufferData, sizeof(m_emitterConstantBufferData));
+        ctx->BindConstantBuffer(4, m_emitterConstantBuffer.get(), GfxStage_CS);
+        ctx->SetComputeShader(m_emitParticles.get());
         //maxSpawn / 256 as group max so and in shader it's 256 so we spawn maxspawn aligned to 256 threads
-        m_emitParticles->start(DX::align(m_emitterConstantBufferData.maxSpawn, 256) / 256, 1, 1);
-        m_emitParticles->end();
+        ctx->Dispatch(DX::align(m_emitterConstantBufferData.maxSpawn, 256) / 256, 1, 1);
+        ctx->SetComputeShader(nullptr);
     }
 
     void ParticleEmitterCube::RenderImGui(Camera* camera)
@@ -115,7 +111,7 @@ namespace DemoParticles
             //m_emitterConstantBufferData.uvSprite = DirectX::SimpleMath::Vector4(uvTileX * 80.0f / 480.0f + 1.0f / 480.0f, uvTileY * 80.0f / 480.0f + 1.0f / 480.0f, 80.0f / 480.0f - 1.0f / 480.0f, 80.0f / 480.0f - 1.0f / 480.0f);
             m_emitterConstantBufferData.uvSprite = DirectX::SimpleMath::Vector4(m_uvTileX * 512.0f / 2048.0f, m_uvTileY * 512.0f / 2048.0f, 512.0f / 2048.0f, 512.0f / 2048.0f);
             //m_emitterConstantBufferData.uvSprite = DirectX::SimpleMath::Vector4(0.0, 0.0, 1.0, 1.0);
-            ImGui::Image((ImTextureID)m_particleTexture1SRV.Get(), ImVec2(64.0f, 64.0f), ImVec2(m_emitterConstantBufferData.uvSprite.x, m_emitterConstantBufferData.uvSprite.y), ImVec2(m_emitterConstantBufferData.uvSprite.x + m_emitterConstantBufferData.uvSprite.z, m_emitterConstantBufferData.uvSprite.y + m_emitterConstantBufferData.uvSprite.w));
+            ImGui::Image((ImTextureID)m_particleTexture1->GetNativeHandle(), ImVec2(64.0f, 64.0f), ImVec2(m_emitterConstantBufferData.uvSprite.x, m_emitterConstantBufferData.uvSprite.y), ImVec2(m_emitterConstantBufferData.uvSprite.x + m_emitterConstantBufferData.uvSprite.z, m_emitterConstantBufferData.uvSprite.y + m_emitterConstantBufferData.uvSprite.w));
 
             //ImGui::DragInt("Max Spawn", (int*)&m_emitterConstantBufferData.maxSpawn, 1, 0, 10000000);
             ImGui::DragFloat("Emission Rate", (float*)&m_emissionRate, 1.0f, 0.0f, 10000000.0f);
@@ -209,7 +205,6 @@ namespace DemoParticles
         file["Position"] = { m_position.x, m_position.y, m_position.z };
         file["Scale"] = { m_scale.x, m_scale.y, m_scale.z };
         file["Rotation"] = { m_rotation.x, m_rotation.y, m_rotation.z };
-        
 
     }
 
@@ -233,7 +228,7 @@ namespace DemoParticles
         m_emitterConstantBufferData.particleSizeEnd =                               file["Size end"];
 
         std::vector<float> position =                                               file["Position"];
-        m_position= Vector3(&position[0]);
+        m_position = Vector3(&position[0]);
 
         std::vector<float> scale =                                                  file["Scale"];
         m_scale = Vector3(&scale[0]);

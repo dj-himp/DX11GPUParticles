@@ -1,14 +1,14 @@
 #include "pch.h"
 #include "ParticleEmitterBuffer.h"
 
-#include "Common/ComputeShader.h"
+#include "Gfx/GfxContext.h"
 
 using namespace DirectX::SimpleMath;
 
 namespace DemoParticles
 {
-    ParticleEmitterBuffer::ParticleEmitterBuffer(const DX::DeviceResources* deviceResources, std::string name)
-        : IParticleEmitter(deviceResources, name, EmitterType::ET_Buffer)
+    ParticleEmitterBuffer::ParticleEmitterBuffer(GfxDevice* device, std::string name)
+        : IParticleEmitter(device, name, EmitterType::ET_Buffer)
     {
         m_emitterConstantBufferData.maxSpawn = 500000;
         m_emitterConstantBufferData.particleOrientation = 0;
@@ -22,13 +22,13 @@ namespace DemoParticles
 
     void ParticleEmitterBuffer::createDeviceDependentResources()
     {
-        m_emitFromBufferParticles = std::make_unique<ComputeShader>(m_deviceResources);
+        m_emitFromBufferParticles = m_gfxDevice->CreateComputeShader();
         m_emitFromBufferParticles->load(L"EmitParticlesFromBuffer_CS.cso");
 
-        CD3D11_BUFFER_DESC emitterConstantBufferDesc(sizeof(EmitterFromBufferConstantBuffer), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&emitterConstantBufferDesc, nullptr, &m_emitterConstantBuffer)
-        );
+        GfxBufferDesc cbDesc;
+        cbDesc.byteWidth = sizeof(EmitterFromBufferConstantBuffer);
+        cbDesc.usage     = GfxBufferUsage::ConstantBuffer;
+        m_emitterConstantBuffer = m_gfxDevice->CreateBuffer(cbDesc);
     }
 
     void ParticleEmitterBuffer::update(DX::StepTimer const& /*timer*/)
@@ -38,35 +38,34 @@ namespace DemoParticles
 
     void ParticleEmitterBuffer::emit()
     {
-
         if (!m_needEmit)
         {
             return;
         }
 
-        if (m_bufferUAV == nullptr)
+        if (m_buffer == nullptr)
         {
             assert(0);
             return;
         }
 
-        auto context = m_deviceResources->GetD3DDeviceContext();
+        auto* ctx = m_gfxDevice->GetContext();
 
-        //int i = m_emitFromBufferParticles->readCounter(m_bufferUAV);
+        //int i = ctx->ReadCounter(m_buffer);
         //DebugUtils::log(std::to_string(i));
 
-        //update the number of baked particle (TO DO do it once if no changes)
-        context->CopyStructureCount(m_emitterConstantBuffer.Get(), 0, m_bufferUAV.Get());
-        //PROBABLY WRONG SINCE IT WILL ERASE CpoyStructureCount
-        context->UpdateSubresource(m_emitterConstantBuffer.Get(), 0, nullptr, &m_emitterConstantBufferData, 0, 0);
+        // Copy the structured buffer element count into the constant buffer at offset 0,
+        // then overwrite with CPU-side data (PROBABLY WRONG SINCE IT WILL ERASE CopyStructureCount)
+        ctx->CopyStructureCount(m_emitterConstantBuffer.get(), 0, m_buffer);
+        ctx->UpdateConstantBuffer(m_emitterConstantBuffer.get(), &m_emitterConstantBufferData, sizeof(m_emitterConstantBufferData));
 
-        m_emitFromBufferParticles->setConstantBuffer(4, m_emitterConstantBuffer);
-        m_emitFromBufferParticles->setUAV(4, m_bufferUAV);
-        m_emitFromBufferParticles->begin();
-        m_emitFromBufferParticles->startIndirect(m_indirectArgsBuffer);
-        m_emitFromBufferParticles->end();
-        m_emitFromBufferParticles->setUAV(4, nullptr);
-        
+        ctx->BindConstantBuffer(4, m_emitterConstantBuffer.get(), GfxStage_CS);
+        // Bind the baked particle buffer as a UAV at slot 4 (shader reads from it via consume)
+        ctx->BindComputeUAV(4, m_buffer, /*appendMode=*/false);
+        ctx->SetComputeShader(m_emitFromBufferParticles.get());
+        ctx->DispatchIndirect(m_indirectArgsBuffer);
+        ctx->SetComputeShader(nullptr);
+        ctx->UnbindComputeUAV(4);
 
         m_needEmit = false;
     }

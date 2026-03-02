@@ -1,12 +1,13 @@
 #include "pch.h"
 #include "RenderParticles.h"
 
-#include "Common/VertexShader.h"
-#include "Common/GeometryShader.h"
-#include "Common/PixelShader.h"
-#include "Common/ComputeShader.h"
+#include "Gfx/GfxContext.h"
+#include "Gfx/DX11/DX11Device.h"
+#include "Gfx/DX11/DX11Buffer.h"
+#include "Gfx/DX11/DX11Texture.h"
+#include "Gfx/DX11/DX11Shader.h"
+
 #include "Camera/Camera.h"
-#include "Common/SortLib.h"
 #include "Content/DebugRenderer.h"
 #include "Model/MeshFactory.h"
 #include "Model/Model.h"
@@ -26,8 +27,8 @@ using namespace DirectX::SimpleMath;
 
 namespace DemoParticles
 {
-    RenderParticles::RenderParticles(const DX::DeviceResources* deviceResources)
-        : IRenderable(deviceResources)
+    RenderParticles::RenderParticles(GfxDevice* device)
+        : IRenderable(device)
     {
         m_simulateParticlesBufferData.aizamaParams1 = Vector4(0.41f, 0.45f, 0.27f, 6.5f);
         m_simulateParticlesBufferData.aizamaParams2 = Vector4(0.75f, 3.0f, 0.0f, 0.0f);
@@ -41,258 +42,145 @@ namespace DemoParticles
         for (const auto& file : std::filesystem::directory_iterator("."))
         {
             if (file.path().extension().compare(".fga") == 0 || file.path().extension().compare(".vf") == 0)
-            {               
+            {
                 m_forceFieldList.emplace_back(file.path().filename().string());
             }
         }
 
-        m_modelToEmit = std::make_unique<RenderModelAndEmitBuffer>(deviceResources);
+        m_modelToEmit = std::make_unique<RenderModelAndEmitBuffer>(device);
     }
 
     void RenderParticles::createDeviceDependentResources()
     {
-        
-        //MAIN PARTICLE POOL
+        // MAIN PARTICLE POOL
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth       = sizeof(Particle) * m_maxParticles;
+            desc.structureStride = sizeof(Particle);
+            desc.usage           = GfxBufferUsage::StructuredReadWrite;
+            desc.debugName       = "ParticleBuffer";
+            m_particleBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        D3D11_BUFFER_DESC particleBufferDesc;
-        particleBufferDesc.Usage = D3D11_USAGE_DEFAULT;
-        particleBufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-        particleBufferDesc.CPUAccessFlags = 0;
-        particleBufferDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        particleBufferDesc.ByteWidth = sizeof(Particle) * m_maxParticles;
-        particleBufferDesc.StructureByteStride = sizeof(Particle);
+        // DEAD LIST
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth       = sizeof(UINT) * m_maxParticles;
+            desc.structureStride = sizeof(UINT);
+            desc.usage           = GfxBufferUsage::AppendConsume;
+            desc.debugName       = "DeadListBuffer";
+            m_deadListBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&particleBufferDesc, nullptr, &m_particleBuffer)
-        );
+        // ALIVE PARTICLE INDEX BUFFERS (double-buffered)
+        for (int i = 0; i < 2; ++i)
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth       = sizeof(ParticleIndexElement) * m_maxParticles;
+            desc.structureStride = sizeof(ParticleIndexElement);
+            desc.usage           = GfxBufferUsage::AppendConsume;
+            desc.debugName       = (i == 0) ? "AliveIndexBuffer0" : "AliveIndexBuffer1";
+            m_aliveIndexBuffer[i] = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        D3D11_UNORDERED_ACCESS_VIEW_DESC particleUAVDesc;
-        particleUAVDesc.Format = DXGI_FORMAT_UNKNOWN;
-        particleUAVDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        particleUAVDesc.Buffer.FirstElement = 0;
-        particleUAVDesc.Buffer.NumElements = m_maxParticles;
-        particleUAVDesc.Buffer.Flags = 0;
-        
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_particleBuffer.Get(), &particleUAVDesc, &m_particleUAV)
-        );
-
-        D3D11_SHADER_RESOURCE_VIEW_DESC particleSRVDesc;
-        particleSRVDesc.Format = DXGI_FORMAT_UNKNOWN;
-        particleSRVDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-        particleSRVDesc.Buffer.FirstElement = 0;
-        particleSRVDesc.Buffer.NumElements = m_maxParticles;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateShaderResourceView(m_particleBuffer.Get(), &particleSRVDesc, &m_particleSRV)
-        );
-
-        //DEAD LIST
-        D3D11_BUFFER_DESC deadListBufferDesc;
-        deadListBufferDesc.Usage = D3D11_USAGE_DEFAULT;
-        deadListBufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-        deadListBufferDesc.CPUAccessFlags = 0;
-        deadListBufferDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        deadListBufferDesc.ByteWidth = sizeof(UINT) * m_maxParticles;
-        deadListBufferDesc.StructureByteStride = sizeof(UINT);
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&deadListBufferDesc, nullptr, &m_deadListBuffer)
-        );
-
-        D3D11_UNORDERED_ACCESS_VIEW_DESC deadListUAVDesc;
-        deadListUAVDesc.Format = DXGI_FORMAT_UNKNOWN;
-        deadListUAVDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        deadListUAVDesc.Buffer.FirstElement = 0;
-        deadListUAVDesc.Buffer.NumElements = m_maxParticles;
-        deadListUAVDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_APPEND;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_deadListBuffer.Get(), &deadListUAVDesc, &m_deadListUAV)
-        );
-
-
-        //ALIVE PARTICLE LIST
-        D3D11_BUFFER_DESC aliveIndexBufferDesc;
-        aliveIndexBufferDesc.Usage = D3D11_USAGE_DEFAULT;
-        aliveIndexBufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-        aliveIndexBufferDesc.CPUAccessFlags = 0;
-        aliveIndexBufferDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        aliveIndexBufferDesc.ByteWidth = sizeof(ParticleIndexElement) * m_maxParticles;
-        aliveIndexBufferDesc.StructureByteStride = sizeof(ParticleIndexElement);
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&aliveIndexBufferDesc, nullptr, &m_aliveIndexBuffer[0])
-        );
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&aliveIndexBufferDesc, nullptr, &m_aliveIndexBuffer[1])
-        );
-
-        D3D11_UNORDERED_ACCESS_VIEW_DESC aliveIndexUAVDesc;
-        aliveIndexUAVDesc.Format = DXGI_FORMAT_UNKNOWN;
-        aliveIndexUAVDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        aliveIndexUAVDesc.Buffer.FirstElement = 0;
-        aliveIndexUAVDesc.Buffer.NumElements = m_maxParticles;
-        aliveIndexUAVDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_APPEND;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_aliveIndexBuffer[0].Get(), &aliveIndexUAVDesc, &m_aliveIndexUAV[0])
-        );
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_aliveIndexBuffer[1].Get(), &aliveIndexUAVDesc, &m_aliveIndexUAV[1])
-        );
-
-        //Same UAV as before but for sorting
-        D3D11_UNORDERED_ACCESS_VIEW_DESC aliveIndexUAVSortingDesc;
-        aliveIndexUAVSortingDesc.Format = DXGI_FORMAT_UNKNOWN;
-        aliveIndexUAVSortingDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        aliveIndexUAVSortingDesc.Buffer.FirstElement = 0;
-        aliveIndexUAVSortingDesc.Buffer.NumElements = m_maxParticles;
-        aliveIndexUAVSortingDesc.Buffer.Flags = 0;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_aliveIndexBuffer[0].Get(), &aliveIndexUAVSortingDesc, &m_aliveIndexUAVSorting[0])
-        );
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_aliveIndexBuffer[1].Get(), &aliveIndexUAVSortingDesc, &m_aliveIndexUAVSorting[1])
-        );
-
-        D3D11_SHADER_RESOURCE_VIEW_DESC aliveIndexSRVDesc;
-        aliveIndexSRVDesc.Format = DXGI_FORMAT_UNKNOWN;
-        aliveIndexSRVDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-        aliveIndexSRVDesc.Buffer.FirstElement = 0;
-        aliveIndexSRVDesc.Buffer.NumElements = m_maxParticles;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateShaderResourceView(m_aliveIndexBuffer[0].Get(), &aliveIndexSRVDesc, &m_aliveIndexSRV[0])
-        );
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateShaderResourceView(m_aliveIndexBuffer[1].Get(), &aliveIndexSRVDesc, &m_aliveIndexSRV[1])
-        );
-
-        m_initDeadListShader = std::make_unique<ComputeShader>(m_deviceResources);
+        // INIT DEAD LIST SHADER
+        m_initDeadListShader = m_gfxDevice->CreateComputeShader();
         m_initDeadListShader->load(L"ResetParticles_CS.cso");
 
-        //DeadList CONSTANT BUFFER
-        CD3D11_BUFFER_DESC deadListCountConstantBufferDesc(sizeof(DeadListCountConstantBuffer), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&deadListCountConstantBufferDesc, nullptr, &m_deadListCountConstantBuffer)
-        );
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&deadListCountConstantBufferDesc, nullptr, &m_aliveListCountConstantBuffer)
-        );
+        // DEAD LIST COUNT CONSTANT BUFFER
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth = sizeof(DeadListCountConstantBuffer);
+            desc.usage     = GfxBufferUsage::ConstantBuffer;
+            desc.debugName = "DeadListCountCB";
+            m_deadListCountConstantBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        //Indirect Simulate Dispatch Args Buffer
-        D3D11_BUFFER_DESC indirectDispatchArgsBufferDesc;
-        ZeroMemory(&indirectDispatchArgsBufferDesc, sizeof(indirectDispatchArgsBufferDesc));
-        indirectDispatchArgsBufferDesc.Usage = D3D11_USAGE_DEFAULT;
-        indirectDispatchArgsBufferDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-        indirectDispatchArgsBufferDesc.ByteWidth = 3 * sizeof(UINT);
-        indirectDispatchArgsBufferDesc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
+        // ALIVE LIST COUNT CONSTANT BUFFER
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth = sizeof(DeadListCountConstantBuffer);
+            desc.usage     = GfxBufferUsage::ConstantBuffer;
+            desc.debugName = "AliveListCountCB";
+            m_aliveListCountConstantBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&indirectDispatchArgsBufferDesc, nullptr, &m_indirectDispatchArgsBuffer[0])
-        );
+        // INDIRECT SIMULATE DISPATCH ARGS BUFFERS
+        for (int i = 0; i < 2; ++i)
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth = 3 * sizeof(UINT);
+            desc.usage     = GfxBufferUsage::IndirectArgs;
+            desc.debugName = (i == 0) ? "IndirectDispatchArgs0" : "IndirectDispatchArgs1";
+            m_indirectDispatchArgsBuffer[i] = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&indirectDispatchArgsBufferDesc, nullptr, &m_indirectDispatchArgsBuffer[1])
-        );
+        // INIT SIMULATE DISPATCH ARGS CONSTANT BUFFER
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth = sizeof(InitIndirectComputeArgs1DConstantBuffer);
+            desc.usage     = GfxBufferUsage::ConstantBuffer;
+            desc.debugName = "InitSimulateDispatchArgsCB";
+            m_initSimulateDispatchArgsBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        D3D11_UNORDERED_ACCESS_VIEW_DESC indirectDispatchArgsUAVDesc;
-        indirectDispatchArgsUAVDesc.Format = DXGI_FORMAT_R32_UINT;
-        indirectDispatchArgsUAVDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        indirectDispatchArgsUAVDesc.Buffer.FirstElement = 0;
-        indirectDispatchArgsUAVDesc.Buffer.NumElements = 3;
-        indirectDispatchArgsUAVDesc.Buffer.Flags = 0;
+        // INDIRECT DRAW ARGS BUFFER
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth = 5 * sizeof(UINT);
+            desc.usage     = GfxBufferUsage::IndirectArgs;
+            desc.debugName = "IndirectDrawArgsBuffer";
+            m_indirectDrawArgsBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_indirectDispatchArgsBuffer[0].Get(), &indirectDispatchArgsUAVDesc, &m_indirectDispatchArgsUAV[0])
-        );
+        // PARTICLES GLOBAL SETTINGS CONSTANT BUFFER
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth = sizeof(ParticlesGlobalsConstantBuffer);
+            desc.usage     = GfxBufferUsage::ConstantBuffer;
+            desc.debugName = "ParticlesGlobalSettingsCB";
+            m_particlesGlobalSettingsBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_indirectDispatchArgsBuffer[1].Get(), &indirectDispatchArgsUAVDesc, &m_indirectDispatchArgsUAV[1])
-        );
+        // SIMULATE PARTICLES CONSTANT BUFFER
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth = sizeof(SimulateParticlesConstantBuffer);
+            desc.usage     = GfxBufferUsage::ConstantBuffer;
+            desc.debugName = "SimulateParticlesCB";
+            m_simulateParticlesBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
+        // ATTRACTORS BUFFER (SRV-only structured buffer)
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth       = sizeof(Attractor) * MAX_ATTRACTORS;
+            desc.structureStride = sizeof(Attractor);
+            desc.usage           = GfxBufferUsage::StructuredReadWrite;
+            desc.debugName       = "AttractorsBuffer";
+            m_attractorsBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        CD3D11_BUFFER_DESC initSimulateDispatchArgsBufferDesc(sizeof(InitIndirectComputeArgs1DConstantBuffer), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&initSimulateDispatchArgsBufferDesc, nullptr, &m_initSimulateDispatchArgsBuffer)
-        );
+        // NOISE TEXTURE
+        m_noiseTexture = m_gfxDevice->LoadTextureDDS(L"noisy-texture-256x256.dds");
 
-
-        //Indirect Draw Args Buffer
-        D3D11_BUFFER_DESC indirectDrawArgsBuffer;
-        ZeroMemory(&indirectDrawArgsBuffer, sizeof(indirectDrawArgsBuffer));
-        indirectDrawArgsBuffer.Usage = D3D11_USAGE_DEFAULT;
-        indirectDrawArgsBuffer.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-        indirectDrawArgsBuffer.ByteWidth = 5 * sizeof(UINT);
-        indirectDrawArgsBuffer.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&indirectDrawArgsBuffer, nullptr, &m_indirectDrawArgsBuffer)
-        );
-
-        D3D11_UNORDERED_ACCESS_VIEW_DESC indirectDrawArgsUAVDesc;
-        indirectDrawArgsUAVDesc.Format = DXGI_FORMAT_R32_UINT;
-        indirectDrawArgsUAVDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        indirectDrawArgsUAVDesc.Buffer.FirstElement = 0;
-        indirectDrawArgsUAVDesc.Buffer.NumElements = 5;
-        indirectDrawArgsUAVDesc.Buffer.Flags = 0;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_indirectDrawArgsBuffer.Get(), &indirectDrawArgsUAVDesc, &m_indirectDrawArgsUAV)
-        );
-
-        CD3D11_BUFFER_DESC particlesGlobalSettingsDesc(sizeof(m_particlesGlobalSettingsBufferData), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&particlesGlobalSettingsDesc, nullptr, &m_particlesGlobalSettingsBuffer)
-        );
-
-        CD3D11_BUFFER_DESC simulateParticlesDesc(sizeof(SimulateParticlesConstantBuffer), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&simulateParticlesDesc, nullptr, &m_simulateParticlesBuffer)
-        );
-
-        D3D11_BUFFER_DESC attractorsDesc;
-        attractorsDesc.Usage = D3D11_USAGE_DEFAULT;
-        attractorsDesc.ByteWidth = sizeof(Attractor) * MAX_ATTRACTORS;
-        attractorsDesc.StructureByteStride = sizeof(Attractor);
-        attractorsDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        attractorsDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        attractorsDesc.CPUAccessFlags = 0;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&attractorsDesc, nullptr, &m_attractorsBuffer)
-        );
-
-        D3D11_SHADER_RESOURCE_VIEW_DESC attractorsSRVDesc;
-        attractorsSRVDesc.Format = DXGI_FORMAT_UNKNOWN;
-        attractorsSRVDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-        attractorsSRVDesc.Buffer.FirstElement = 0;
-        attractorsSRVDesc.Buffer.NumElements = MAX_ATTRACTORS;
-        
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateShaderResourceView(m_attractorsBuffer.Get(), &attractorsSRVDesc, &m_attractorsSRV)
-        );
-
-        DX::ThrowIfFailed(
-            CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"noisy-texture-256x256.dds", &m_noiseTexture, &m_noiseTextureSRV)
-        );
-
-        m_simulateShader = std::make_unique<ComputeShader>(m_deviceResources);
+        // SIMULATE SHADER
+        m_simulateShader = m_gfxDevice->CreateComputeShader();
         m_simulateShader->load(L"SimulateParticles_CS.cso");
 
-        m_initSimulateDispatchArgsShader = std::make_unique<ComputeShader>(m_deviceResources);
+        // INIT SIMULATE DISPATCH ARGS SHADER
+        m_initSimulateDispatchArgsShader = m_gfxDevice->CreateComputeShader();
         m_initSimulateDispatchArgsShader->load(L"InitIndirectComputeArgs1D_CS.cso");
 
-        m_sortLib = std::make_unique<SortLib>();
-        m_sortLib->init(m_deviceResources->GetD3DDevice(), m_deviceResources->GetD3DDeviceContext());
+        // STAGING COUNTER BUFFER (for particle count readback)
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth = sizeof(UINT);
+            desc.usage     = GfxBufferUsage::Staging;
+            desc.debugName = "CounterStagingBuffer";
+            m_counterStagingBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
-        //initAttractors();
         initForceField();
         initTextures();
 
@@ -306,7 +194,6 @@ namespace DemoParticles
 
     void RenderParticles::releaseDeviceDependentResources()
     {
-        
     }
 
     void RenderParticles::update(DX::StepTimer const& timer, Camera* camera /*= nullptr*/)
@@ -316,9 +203,8 @@ namespace DemoParticles
 
         float scale = 0.01f;
         Vector3 volumeOffset = m_forceFieldList[m_currentlyLoadedForceField].m_content.boundMin;
-        Vector3 volumeScale = m_forceFieldList[m_currentlyLoadedForceField].m_content.boundMax - m_forceFieldList[m_currentlyLoadedForceField].m_content.boundMin;
-        Matrix volume2World = Matrix::CreateScale(volumeScale * scale) * Matrix::CreateTranslation(volumeOffset * scale);
-        //m_simulateParticlesBufferData.forceFieldVolume2World = volume2World;
+        Vector3 volumeScale  = m_forceFieldList[m_currentlyLoadedForceField].m_content.boundMax - m_forceFieldList[m_currentlyLoadedForceField].m_content.boundMin;
+        Matrix volume2World  = Matrix::CreateScale(volumeScale * scale) * Matrix::CreateTranslation(volumeOffset * scale);
         m_simulateParticlesBufferData.forceFieldWorld2Volume = volume2World.Invert();
         m_simulateParticlesBufferData.forceFieldWorld2Volume = m_simulateParticlesBufferData.forceFieldWorld2Volume.Transpose();
 
@@ -338,144 +224,108 @@ namespace DemoParticles
             m_updateParticlesCountBeginTime = (int)timer.GetTotalSeconds();
         }
 
-
         m_modelToEmit->setShowModel(m_modelToEmitEnabled);
-        //if (m_modelToEmitEnabled)
-        {
-            m_modelToEmit->update(timer);
-        }
-        
+        m_modelToEmit->update(timer);
     }
 
     void RenderParticles::render()
     {
-
         GpuProfiler::instance().beginTimestamp(GpuProfiler::TS_RenderToEmit);
 
-        
-        m_deviceResources->PIXBeginEvent(L"ModelToEmit::Render");
-        m_modelToEmit->render();    
-        m_deviceResources->PIXEndEvent();
-        
+        m_modelToEmit->render();
+
         GpuProfiler::instance().endTimestamp(GpuProfiler::TS_RenderToEmit);
 
-        m_deviceResources->PIXBeginEvent(L"Particles");
+        auto* ctx = m_gfxDevice->GetContext();
 
-        auto context = m_deviceResources->GetD3DDeviceContext();
-
-        context->UpdateSubresource(m_particlesGlobalSettingsBuffer.Get(), 0, nullptr, &m_particlesGlobalSettingsBufferData, 0, 0);
-        //context->UpdateSubresource(m_simulateParticlesBuffer.Get(), 0, nullptr, &m_particlesGlobalSettingsBufferData, 0, 0);
-
-        
-        context->PSSetConstantBuffers(1, 1, m_particlesGlobalSettingsBuffer.GetAddressOf());
-        context->VSSetConstantBuffers(1, 1, m_particlesGlobalSettingsBuffer.GetAddressOf());
-        context->GSSetConstantBuffers(1, 1, m_particlesGlobalSettingsBuffer.GetAddressOf());
-        context->CSSetConstantBuffers(1, 1, m_particlesGlobalSettingsBuffer.GetAddressOf());
+        ctx->UpdateConstantBuffer(m_particlesGlobalSettingsBuffer.get(), &m_particlesGlobalSettingsBufferData, sizeof(m_particlesGlobalSettingsBufferData));
+        ctx->BindConstantBuffer(1, m_particlesGlobalSettingsBuffer.get(), GfxStage_VS | GfxStage_GS | GfxStage_PS | GfxStage_CS);
 
         if (m_resetParticles)
         {
-            m_deviceResources->PIXSetMarker(L"Reset");
             resetParticles();
             m_resetParticles = false;
         }
-            
+
         GpuProfiler::instance().beginTimestamp(GpuProfiler::TS_Emit);
-        m_deviceResources->PIXBeginEvent(L"Emit");
         emitParticles();
         GpuProfiler::instance().endTimestamp(GpuProfiler::TS_Emit);
-        m_deviceResources->PIXEndEvent();
 
         GpuProfiler::instance().beginTimestamp(GpuProfiler::TS_Simulate);
-        m_deviceResources->PIXBeginEvent(L"Simulate");
         simulateParticles();
         GpuProfiler::instance().endTimestamp(GpuProfiler::TS_Simulate);
-        m_deviceResources->PIXEndEvent();
 
         GpuProfiler::instance().beginTimestamp(GpuProfiler::TS_Sort);
         if (m_sortParticles)
         {
-            m_deviceResources->PIXBeginEvent(L"Sort");
-            m_sortLib->run(m_maxParticles, m_aliveIndexUAVSorting[m_currentAliveBuffer].Get(), m_aliveListCountConstantBuffer.Get());
-            m_deviceResources->PIXEndEvent();
+            ctx->SortStructuredBuffer(m_aliveIndexBuffer[m_currentAliveBuffer].get(), m_aliveListCountConstantBuffer.get(), m_maxParticles);
         }
         GpuProfiler::instance().endTimestamp(GpuProfiler::TS_Sort);
 
         GpuProfiler::instance().beginTimestamp(GpuProfiler::TS_Render);
-        m_deviceResources->PIXBeginEvent(L"Render");
-        context->VSSetShader(m_renderParticleVS->getVertexShader(), nullptr, 0);
+
+        ctx->SetVertexShader(m_renderParticleVS.get());
         if (ParticlesGlobals::g_particleShape == 0)
         {
-            context->GSSetShader(m_renderParticleGS->getGeometryShader(), nullptr, 0);
+            ctx->SetGeometryShader(m_renderParticleGS.get());
         }
         else
         {
-            context->GSSetShader(m_renderParticleLineGS->getGeometryShader(), nullptr, 0);
+            ctx->SetGeometryShader(m_renderParticleLineGS.get());
         }
+        ctx->SetPixelShader(m_renderParticlePS.get());
 
-        context->PSSetShader(m_renderParticlePS->getPixelShader(), nullptr, 0);
-        
-        
+        ctx->SetTopology(GfxTopology::PointList);
 
-        ID3D11Buffer* nullVertexBuffer = nullptr;
-        UINT stride = 0;
-        UINT offset = 0;
-        context->IASetVertexBuffers(0, 1, &nullVertexBuffer, &stride, &offset);
-        context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+        // Particles are drawn with no vertex buffer — VS reads from SRV
+        // t0 = particle pool, t1 = alive index list (both bound to VS)
+        ctx->BindVSSRV(0, m_particleBuffer.get());
+        ctx->BindVSSRV(1, m_aliveIndexBuffer[m_currentAliveBuffer].get());
+        ctx->BindConstantBuffer(3, m_aliveListCountConstantBuffer.get(), GfxStage_VS);
 
-        ID3D11ShaderResourceView* vertexShaderSRVs[] = { m_particleSRV.Get(), m_aliveIndexSRV[m_currentAliveBuffer].Get()};
-        context->VSSetShaderResources(0, ARRAYSIZE(vertexShaderSRVs), vertexShaderSRVs);
-        context->VSSetConstantBuffers(3, 1, m_aliveListCountConstantBuffer.GetAddressOf());
-
-        const float blendFactor[4] = { 1.f, 1.f, 1.f, 1.f };
+        // Render state based on blend mode
+        GfxRenderStateDesc rsDesc;
+        rsDesc.raster = ParticlesGlobals::g_cullNone ? GfxRasterPreset::CullNone : GfxRasterPreset::CullCCW;
         switch (ParticlesGlobals::g_blendMode)
         {
         case 0:
-            context->OMSetBlendState(RenderStatesHelper::Opaque().Get(), blendFactor, 0xffffffff);
-            context->OMSetDepthStencilState(RenderStatesHelper::DepthDefault().Get(), 0);
+            rsDesc.blend = GfxBlendPreset::Opaque;
+            rsDesc.depth = GfxDepthPreset::Default;
             break;
         case 1:
-            context->OMSetBlendState(RenderStatesHelper::NonPremultiplied().Get(), blendFactor, 0xffffffff);
-            context->OMSetDepthStencilState(RenderStatesHelper::DepthRead().Get(), 0);
+            rsDesc.blend = GfxBlendPreset::NonPremultiplied;
+            rsDesc.depth = GfxDepthPreset::ReadOnly;
             break;
         case 2:
-            context->OMSetBlendState(RenderStatesHelper::Additive().Get(), blendFactor, 0xffffffff);
-            context->OMSetDepthStencilState(RenderStatesHelper::DepthNone().Get(), 0);
+            rsDesc.blend = GfxBlendPreset::Additive;
+            rsDesc.depth = GfxDepthPreset::None;
             break;
         case 3:
-            context->OMSetBlendState(RenderStatesHelper::AlphaBlend().Get(), blendFactor, 0xffffffff);
-            context->OMSetDepthStencilState(RenderStatesHelper::DepthDefault().Get(), 0);
+            rsDesc.blend = GfxBlendPreset::AlphaBlend;
+            rsDesc.depth = GfxDepthPreset::Default;
             break;
         default:
+            rsDesc.blend = GfxBlendPreset::Additive;
+            rsDesc.depth = GfxDepthPreset::None;
             break;
         }
-        //context->OMSetBlendState(RenderStatesHelper::NonPremultiplied().Get(), blendFactor, 0xffffffff);
-        //context->OMSetDepthStencilState(RenderStatesHelper::DepthRead().Get(), 0);
-        if(ParticlesGlobals::g_cullNone)
-            context->RSSetState(RenderStatesHelper::CullNone().Get());
-        else
-            context->RSSetState(RenderStatesHelper::CullCounterClockwise().Get());
+        ctx->SetRenderState(m_gfxDevice->GetRenderState(rsDesc));
 
-        context->PSSetSamplers(0, 1, RenderStatesHelper::LinearClamp().GetAddressOf());
-        m_renderParticlePS->setSRV(0, m_particleTexture1SRV);
+        ctx->SetSampler(0, m_gfxDevice->GetSamplerState(GfxSamplerPreset::LinearClamp), GfxStage_PS);
+        ctx->BindPSSRV(0, m_particleTexture1.get());
 
-        context->DrawInstancedIndirect(m_indirectDrawArgsBuffer.Get(), 0);
+        ctx->DrawInstancedIndirect(m_indirectDrawArgsBuffer.get());
 
-        m_renderParticlePS->setSRV(0, nullptr);
-
-        ZeroMemory(vertexShaderSRVs, sizeof(vertexShaderSRVs));
-        context->VSSetShaderResources(0, ARRAYSIZE(vertexShaderSRVs), vertexShaderSRVs);
-
-        context->GSSetShader(nullptr, nullptr, 0);
+        ctx->UnbindPSSRV(0);
+        // VS SRVs (slots 0,1) will be overwritten next frame; no explicit unbind in the Gfx API
+        ctx->SetGeometryShader(nullptr);
 
         if (m_renderForceField)
         {
             renderForceField();
         }
-        GpuProfiler::instance().endTimestamp(GpuProfiler::TS_Render);
-        m_deviceResources->PIXEndEvent();
 
-        m_deviceResources->PIXEndEvent();
+        GpuProfiler::instance().endTimestamp(GpuProfiler::TS_Render);
     }
 
     void RenderParticles::RenderImGui(Camera* camera)
@@ -483,7 +333,7 @@ namespace DemoParticles
         if (ImGui::CollapsingHeader("Renderers"))
         {
             ImGui::Checkbox("ModelToEmit enabled", &m_modelToEmitEnabled);
-            
+
             m_modelToEmit->RenderImGui(camera);
         }
         if (ImGui::CollapsingHeader("Emitters"))
@@ -523,7 +373,6 @@ namespace DemoParticles
             {
                 emitterType = EmitterType::ET_AppendBuffer;
                 ImGui::OpenPopup("Select name");
-                //m_modelToEmitEnabled = true;
             }
 
             if (ImGui::BeginPopupModal("Select name", NULL, ImGuiWindowFlags_AlwaysAutoResize))
@@ -534,7 +383,7 @@ namespace DemoParticles
                     ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Name already exist");
                 }
                 static char name[10] = "0";
-                ImGui::InputText("Name", name, IM_ARRAYSIZE(name) );
+                ImGui::InputText("Name", name, IM_ARRAYSIZE(name));
                 if (ImGui::Button("OK"))
                 {
                     auto p = [this](auto const& emitter)
@@ -560,12 +409,11 @@ namespace DemoParticles
                 }
                 ImGui::EndPopup();
             }
-            
+
             ImGui::Separator();
 
             for (auto&& emitter : m_particleEmitters)
             {
-                
                 if (ImGui::Button(std::string("Delete " + emitter->getName()).c_str()))
                 {
                     m_emitterNameToDelete = emitter->getName();
@@ -574,7 +422,7 @@ namespace DemoParticles
                 emitter->RenderImGui(camera);
                 ImGui::Separator();
             }
-            if (ImGui::BeginPopupModal("Delete",NULL, ImGuiWindowFlags_AlwaysAutoResize))
+            if (ImGui::BeginPopupModal("Delete", NULL, ImGuiWindowFlags_AlwaysAutoResize))
             {
                 ImGui::Text("Delete %s ? ", m_emitterNameToDelete.c_str());
                 if (ImGui::Button("OK"))
@@ -588,9 +436,7 @@ namespace DemoParticles
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
-                
             }
-            
         }
 
         if (ImGui::CollapsingHeader("Attractors"))
@@ -603,67 +449,66 @@ namespace DemoParticles
                 }
             }
 
-			if (ImGui::BeginPopupModal("Select attractor name", NULL, ImGuiWindowFlags_AlwaysAutoResize))
-			{
-				static bool errorName = false;
-				if (errorName)
-				{
-					ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Name already exist");
-				}
-				static char name[10] = "0";
-				ImGui::InputText("Name", name, IM_ARRAYSIZE(name));
-				if (ImGui::Button("OK"))
-				{
-					auto p = [this](auto const& attractor)
-						{
-							return attractor->getName() == name;
-						};
-					if (std::find_if(m_attractorList.begin(), m_attractorList.end(), p) != m_attractorList.end())
-					{
-						errorName = true;
-					}
-					else
-					{
-						ImGui::CloseCurrentPopup();
+            if (ImGui::BeginPopupModal("Select attractor name", NULL, ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                static bool errorName = false;
+                if (errorName)
+                {
+                    ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Name already exist");
+                }
+                static char name[10] = "0";
+                ImGui::InputText("Name", name, IM_ARRAYSIZE(name));
+                if (ImGui::Button("OK"))
+                {
+                    auto p = [this](auto const& attractor)
+                    {
+                        return attractor->getName() == name;
+                    };
+                    if (std::find_if(m_attractorList.begin(), m_attractorList.end(), p) != m_attractorList.end())
+                    {
+                        errorName = true;
+                    }
+                    else
+                    {
+                        ImGui::CloseCurrentPopup();
                         addAttractor(name);
-						errorName = false;
-					}
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Cancel"))
-				{
-					ImGui::CloseCurrentPopup();
-					errorName = false;
-				}
-				ImGui::EndPopup();
-			}
+                        errorName = false;
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel"))
+                {
+                    ImGui::CloseCurrentPopup();
+                    errorName = false;
+                }
+                ImGui::EndPopup();
+            }
 
             ImGui::Separator();
             for (auto&& attractor : m_attractorList)
             {
-				if (ImGui::Button(std::string("Delete " + attractor->getName()).c_str()))
-				{
-					m_attractorNameToDelete = attractor->getName();
-					ImGui::OpenPopup("Delete attractor");
-				}
+                if (ImGui::Button(std::string("Delete " + attractor->getName()).c_str()))
+                {
+                    m_attractorNameToDelete = attractor->getName();
+                    ImGui::OpenPopup("Delete attractor");
+                }
                 attractor->RenderImGui(camera);
             }
-			if (ImGui::BeginPopupModal("Delete attractor", NULL, ImGuiWindowFlags_AlwaysAutoResize))
-			{
-				ImGui::Text("Delete %s ? ", m_attractorNameToDelete.c_str());
-				if (ImGui::Button("OK"))
-				{
-					ImGui::CloseCurrentPopup();
-					m_attractorList.erase(std::remove_if(m_attractorList.begin(), m_attractorList.end(), [this](auto const& attractor) { return attractor->getName() == m_attractorNameToDelete; }));
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Cancel"))
-				{
-					ImGui::CloseCurrentPopup();
-				}
-				ImGui::EndPopup();
-
-			}
+            if (ImGui::BeginPopupModal("Delete attractor", NULL, ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                ImGui::Text("Delete %s ? ", m_attractorNameToDelete.c_str());
+                if (ImGui::Button("OK"))
+                {
+                    ImGui::CloseCurrentPopup();
+                    m_attractorList.erase(std::remove_if(m_attractorList.begin(), m_attractorList.end(), [this](auto const& attractor) { return attractor->getName() == m_attractorNameToDelete; }));
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel"))
+                {
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
         }
 
         if (ImGui::CollapsingHeader("Simulation"))
@@ -678,16 +523,15 @@ namespace DemoParticles
             if (ImGui::TreeNode("ForceField"))
             {
                 ImGui::Checkbox("Enabled", (bool*)&m_simulateParticlesBufferData.addForceField);
-                
+
                 if (ImGui::BeginCombo("file", m_currentForceField.c_str()))
                 {
-                    for (int i = 0; i < m_forceFieldList.size(); ++i)
+                    for (int i = 0; i < (int)m_forceFieldList.size(); ++i)
                     {
                         bool isSelected = (m_currentForceField == m_forceFieldList[i].m_fileName);
                         if (ImGui::Selectable(m_forceFieldList[i].m_fileName.c_str(), isSelected))
                         {
                             m_currentForceField = m_forceFieldList[i].m_fileName;
-                            //m_currentlyLoadedForceField = i;
                             initForceField();
                         }
                         if (isSelected)
@@ -697,15 +541,13 @@ namespace DemoParticles
                     }
                     ImGui::EndCombo();
                 }
-                
+
                 const char* modes[] = { "Wrap", "Border", "Clamp" };
                 ImGui::Combo("Sample Mode", &m_forceFieldSampleMode, modes, 3);
 
                 ImGui::DragFloat("Force scale", &m_simulateParticlesBufferData.forceFieldForceScale);
                 ImGui::DragFloat("Intensity", &m_simulateParticlesBufferData.forceFieldIntensity, 0.05f, 0.0f, 1.0f);
                 ImGui::Checkbox("Render", &m_renderForceField);
-
-                
 
                 ImGui::TreePop();
             }
@@ -748,10 +590,10 @@ namespace DemoParticles
         }
     }
 
-    void RenderParticles::setShaderResourceViews(Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> positionView, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> normalView)
+    void RenderParticles::setBakeRenderTargets(GfxRenderTarget* positionRT, GfxRenderTarget* normalRT)
     {
-        m_positionView = positionView;
-        m_normalView = normalView;
+        m_positionRT = positionRT;
+        m_normalRT   = normalRT;
     }
 
     void RenderParticles::resetParticles()
@@ -761,65 +603,65 @@ namespace DemoParticles
             emitter->reset();
         }
 
-        UINT initialCount[] = { 0 };
-        m_initDeadListShader->setUAV(0, m_deadListUAV, initialCount);
-        initialCount[0] = (UINT)-1;
-        m_initDeadListShader->setUAV(1, m_particleUAV, initialCount);
-        m_initDeadListShader->setUAV(2, m_indirectDispatchArgsUAV[m_currentAliveBuffer], initialCount);
-        m_initDeadListShader->begin();
-        m_initDeadListShader->start(DX::align(m_maxParticles, 256) / 256, 1, 1);
-        m_initDeadListShader->end();
-        m_initDeadListShader->setUAV(0, nullptr);
-        m_initDeadListShader->setUAV(1, nullptr);
-        m_initDeadListShader->setUAV(2, nullptr);
+        auto* ctx = m_gfxDevice->GetContext();
 
-        //int i = m_initDeadListShader->readCounter(m_deadListUAV);
+        // UAV slot 0: deadList APPEND, initialCount = 0 (reset counter)
+        ctx->BindComputeUAV(0, m_deadListBuffer.get(), true, 0);
+        // UAV slot 1: particleBuffer plain UAV, initialCount = -1 (preserve counter)
+        ctx->BindComputeUAV(1, m_particleBuffer.get(), false, UINT32_MAX);
+        // UAV slot 2: indirectDispatchArgs UAV, initialCount = -1
+        ctx->BindComputeUAV(2, m_indirectDispatchArgsBuffer[m_currentAliveBuffer].get(), false, UINT32_MAX);
+
+        ctx->SetComputeShader(m_initDeadListShader.get());
+        ctx->Dispatch(DX::align(m_maxParticles, 256) / 256, 1, 1);
+        ctx->SetComputeShader(nullptr);
+
+        ctx->UnbindComputeUAV(0);
+        ctx->UnbindComputeUAV(1);
+        ctx->UnbindComputeUAV(2);
     }
 
     void RenderParticles::emitParticles()
     {
-        auto context = m_deviceResources->GetD3DDeviceContext();
+        auto* ctx = m_gfxDevice->GetContext();
 
-        UINT initialCounts[] = { (UINT)-1, (UINT)-1, (UINT)-1, (UINT)-1 };
-        ID3D11UnorderedAccessView* uavs[] = { m_deadListUAV.Get(), m_particleUAV.Get(), m_aliveIndexUAV[m_currentAliveBuffer].Get(), m_indirectDispatchArgsUAV[m_currentAliveBuffer].Get()};
-        context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, initialCounts);
+        // Bind shared UAVs for all emitters: deadList(0), particleBuffer(1), aliveIndex(2), indirectDispatchArgs(3)
+        ctx->BindComputeUAV(0, m_deadListBuffer.get(),                              true,  UINT32_MAX);
+        ctx->BindComputeUAV(1, m_particleBuffer.get(),                              false, UINT32_MAX);
+        ctx->BindComputeUAV(2, m_aliveIndexBuffer[m_currentAliveBuffer].get(),      true,  UINT32_MAX);
+        ctx->BindComputeUAV(3, m_indirectDispatchArgsBuffer[m_currentAliveBuffer].get(), false, UINT32_MAX);
 
         for (auto&& emitter : m_particleEmitters)
         {
-            //copy the deadList counter to a constantBuffer
-            context->CopyStructureCount(m_deadListCountConstantBuffer.Get(), 0, m_deadListUAV.Get());
-
-            //global constant buffers
-            context->CSSetConstantBuffers(2, 1, m_deadListCountConstantBuffer.GetAddressOf());
+            // Copy the deadList counter into the deadListCount constant buffer
+            ctx->CopyStructureCount(m_deadListCountConstantBuffer.get(), 0, m_deadListBuffer.get());
+            ctx->BindConstantBuffer(2, m_deadListCountConstantBuffer.get(), GfxStage_CS);
 
             emitter->emit();
         }
 
-        //clean up globals
-        ZeroMemory(uavs, sizeof(uavs));
-        context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
-
+        ctx->UnbindComputeUAV(0);
+        ctx->UnbindComputeUAV(1);
+        ctx->UnbindComputeUAV(2);
+        ctx->UnbindComputeUAV(3);
     }
 
     void RenderParticles::simulateParticles()
     {
-        auto context = m_deviceResources->GetD3DDeviceContext();
+        auto* ctx = m_gfxDevice->GetContext();
 
-        //init indirect dispatch args (align)
+        // Init indirect dispatch args (align)
         m_initSimulateDispatchArgsData.nbThreadGroupX = 256.0f;
-        context->UpdateSubresource(m_initSimulateDispatchArgsBuffer.Get(), 0, nullptr, &m_initSimulateDispatchArgsData, 0, 0);
+        ctx->UpdateConstantBuffer(m_initSimulateDispatchArgsBuffer.get(), &m_initSimulateDispatchArgsData, sizeof(m_initSimulateDispatchArgsData));
+        ctx->BindConstantBuffer(4, m_initSimulateDispatchArgsBuffer.get(), GfxStage_CS);
 
-        context->CSSetConstantBuffers(4, 1, m_initSimulateDispatchArgsBuffer.GetAddressOf());
-        UINT initCount[] = { (UINT)-1 };
-        m_initSimulateDispatchArgsShader->setUAV(0, m_indirectDispatchArgsUAV[m_currentAliveBuffer], initCount);
-        m_initSimulateDispatchArgsShader->begin();
-        m_initSimulateDispatchArgsShader->start(1, 1, 1);
-        m_initSimulateDispatchArgsShader->end();
-        m_initSimulateDispatchArgsShader->setUAV(0, nullptr);
-        
+        ctx->BindComputeUAV(0, m_indirectDispatchArgsBuffer[m_currentAliveBuffer].get(), false, UINT32_MAX);
+        ctx->SetComputeShader(m_initSimulateDispatchArgsShader.get());
+        ctx->Dispatch(1, 1, 1);
+        ctx->SetComputeShader(nullptr);
+        ctx->UnbindComputeUAV(0);
 
-
-        //simulation
+        // Simulation
         m_simulateParticlesBufferData.nbAttractors = (UINT)m_attractorList.size();
         std::vector<Attractor> attractors;
         for (auto&& attractor : m_attractorList)
@@ -827,101 +669,84 @@ namespace DemoParticles
             attractors.push_back(attractor->getAttractorParam());
         }
 
-        context->UpdateSubresource(m_simulateParticlesBuffer.Get(), 0, nullptr, &m_simulateParticlesBufferData, 0, 0);
-        if (attractors.size() > 0)
+        ctx->UpdateConstantBuffer(m_simulateParticlesBuffer.get(), &m_simulateParticlesBufferData, sizeof(m_simulateParticlesBufferData));
+        if (!attractors.empty())
         {
-            context->UpdateSubresource(m_attractorsBuffer.Get(), 0, nullptr, attractors.data(), 0, 0);
+            // Update attractors buffer via raw DX11 context (structured buffer, not a constant buffer)
+            auto* rawCtx = static_cast<DX11Device*>(m_gfxDevice)->GetRawContext();
+            auto* dx11Buf = static_cast<DX11Buffer*>(m_attractorsBuffer.get());
+            rawCtx->UpdateSubresource(dx11Buf->m_buffer.Get(), 0, nullptr, attractors.data(), 0, 0);
         }
 
-        context->CSSetConstantBuffers(4, 1, m_simulateParticlesBuffer.GetAddressOf());
+        ctx->BindConstantBuffer(4, m_simulateParticlesBuffer.get(), GfxStage_CS);
 
-        context->CopyStructureCount(m_aliveListCountConstantBuffer.Get(), 0, m_aliveIndexUAV[m_currentAliveBuffer].Get());
-        context->CSSetConstantBuffers(3, 1, m_aliveListCountConstantBuffer.GetAddressOf());
+        // Copy alive counter into constant buffer
+        ctx->CopyStructureCount(m_aliveListCountConstantBuffer.get(), 0, m_aliveIndexBuffer[m_currentAliveBuffer].get());
+        ctx->BindConstantBuffer(3, m_aliveListCountConstantBuffer.get(), GfxStage_CS);
 
-        UINT initialCount[] = { (UINT)-1 };
-        m_simulateShader->setUAV(0, m_indirectDrawArgsUAV, initialCount);
-        m_simulateShader->setUAV(2, m_deadListUAV, initialCount);
-        m_simulateShader->setUAV(3, m_particleUAV, initialCount);
-        m_simulateShader->setUAV(4, m_aliveIndexUAV[m_currentAliveBuffer], initialCount);
-        m_simulateShader->setUAV(5, m_indirectDispatchArgsUAV[(m_currentAliveBuffer+1)%2], initialCount);
-        
-        initialCount[0] = 0;
-        m_simulateShader->setUAV(1, m_aliveIndexUAV[(m_currentAliveBuffer+1)%2], initialCount);
-        m_simulateShader->setSRV(0, m_attractorsSRV);
-        m_simulateShader->setSRV(1, m_noiseTextureSRV);
-        m_simulateShader->setSRV(2, m_forceFieldTextureSRV);
+        // UAVs for simulate shader:
+        // slot 0: indirectDrawArgs
+        // slot 1: aliveIndex next  (APPEND, initialCount=0)
+        // slot 2: deadList (APPEND/CONSUME)
+        // slot 3: particleBuffer
+        // slot 4: aliveIndex current (APPEND/CONSUME, read)
+        // slot 5: indirectDispatchArgs next
+        ctx->BindComputeUAV(0, m_indirectDrawArgsBuffer.get(),                               false, UINT32_MAX);
+        ctx->BindComputeUAV(1, m_aliveIndexBuffer[(m_currentAliveBuffer + 1) % 2].get(),     true,  0);
+        ctx->BindComputeUAV(2, m_deadListBuffer.get(),                                        true,  UINT32_MAX);
+        ctx->BindComputeUAV(3, m_particleBuffer.get(),                                        false, UINT32_MAX);
+        ctx->BindComputeUAV(4, m_aliveIndexBuffer[m_currentAliveBuffer].get(),                true,  UINT32_MAX);
+        ctx->BindComputeUAV(5, m_indirectDispatchArgsBuffer[(m_currentAliveBuffer + 1) % 2].get(), false, UINT32_MAX);
+
+        ctx->BindComputeSRV(0, m_attractorsBuffer.get());
+        ctx->BindComputeSRV(1, m_noiseTexture.get());
+        ctx->BindComputeSRV(2, m_forceFieldTexture.get());
+
+        // Force field sampler
         switch (m_forceFieldSampleMode)
         {
         case 0:
-            context->CSSetSamplers(0, 1, RenderStatesHelper::LinearWrap().GetAddressOf());
+            ctx->SetSampler(0, m_gfxDevice->GetSamplerState(GfxSamplerPreset::LinearWrap),   GfxStage_CS);
             break;
         case 1:
-            context->CSSetSamplers(0, 1, RenderStatesHelper::LinearBorder().GetAddressOf());
+            ctx->SetSampler(0, m_gfxDevice->GetSamplerState(GfxSamplerPreset::LinearBorder), GfxStage_CS);
             break;
         case 2:
-            context->CSSetSamplers(0, 1, RenderStatesHelper::LinearClamp().GetAddressOf());
+            ctx->SetSampler(0, m_gfxDevice->GetSamplerState(GfxSamplerPreset::LinearClamp),  GfxStage_CS);
             break;
         default:
+            ctx->SetSampler(0, m_gfxDevice->GetSamplerState(GfxSamplerPreset::LinearWrap),   GfxStage_CS);
             break;
         }
-        
-        m_simulateShader->begin();
-        m_simulateShader->startIndirect(m_indirectDispatchArgsBuffer[m_currentAliveBuffer]);
-        m_simulateShader->end();
-        m_simulateShader->setUAV(0, nullptr);
-        m_simulateShader->setUAV(1, nullptr);
-        m_simulateShader->setUAV(2, nullptr);
-        m_simulateShader->setUAV(3, nullptr);
-        m_simulateShader->setUAV(4, nullptr);
-        m_simulateShader->setUAV(5, nullptr);
-        m_simulateShader->setSRV(0, nullptr);
-        m_simulateShader->setSRV(1, nullptr);
-        m_simulateShader->setSRV(2, nullptr);
 
-        context->CopyStructureCount(m_aliveListCountConstantBuffer.Get(), 0, m_aliveIndexUAV[(m_currentAliveBuffer+1)%2].Get());
+        ctx->SetComputeShader(m_simulateShader.get());
+        ctx->DispatchIndirect(m_indirectDispatchArgsBuffer[m_currentAliveBuffer].get(), 0);
+        ctx->SetComputeShader(nullptr);
 
-        
+        ctx->UnbindComputeUAV(0);
+        ctx->UnbindComputeUAV(1);
+        ctx->UnbindComputeUAV(2);
+        ctx->UnbindComputeUAV(3);
+        ctx->UnbindComputeUAV(4);
+        ctx->UnbindComputeUAV(5);
+        ctx->UnbindComputeSRV(0);
+        ctx->UnbindComputeSRV(1);
+        ctx->UnbindComputeSRV(2);
+
+        // Copy alive counter for next frame's sort/draw
+        ctx->CopyStructureCount(m_aliveListCountConstantBuffer.get(), 0, m_aliveIndexBuffer[(m_currentAliveBuffer + 1) % 2].get());
+
+        // Particle count readback: copy structure count to staging buffer, then map/read
         if (ParticlesGlobals::g_enableDetailDebug && m_measureParticlesCount)
         {
-            m_currentParticlesCount = m_simulateShader->readCounter(m_aliveIndexUAV[(m_currentAliveBuffer+1)%2]);
+            ctx->CopyStructureCount(m_counterStagingBuffer.get(), 0, m_aliveIndexBuffer[(m_currentAliveBuffer + 1) % 2].get());
+            m_currentParticlesCount = ctx->ReadCounter(m_counterStagingBuffer.get());
             m_measureParticlesCount = false;
         }
 
-        //increment current alive
+        // Advance double-buffer index
         m_currentAliveBuffer = (m_currentAliveBuffer + 1) % 2;
-   }
-
-    /*void RenderParticles::initAttractors()
-    {
-        m_simulateParticlesBufferData.nbAttractors = 4;
-       
-        m_attractorList[0].position = Vector4(-4.0f, 2.0f, 0.0f, 1.0f);
-        m_attractorList[0].gravity = 10.0f;
-        m_attractorList[0].mass = 5.0f;
-        m_attractorList[0].killZoneRadius = 0.5f;
-
-        m_attractorList[1].position = Vector4(4.0f, 2.0f, 0.0f, 1.0f);
-        m_attractorList[1].gravity = 10.0f;
-        m_attractorList[1].mass = 5.0f;
-        m_attractorList[1].killZoneRadius = 0.5f;
-
-        m_attractorList[2].position = Vector4(0.0f, 2.0f, 4.0f, 1.0f);
-        m_attractorList[2].gravity = 10.0f;
-        m_attractorList[2].mass = 5.0f;
-        m_attractorList[2].killZoneRadius = 0.5f;
-
-        m_attractorList[3].position = Vector4(0.0f, 2.0f, -4.0f, 1.0f);
-        m_attractorList[3].gravity = 10.0f;
-        m_attractorList[3].mass = 5.0f;
-        m_attractorList[3].killZoneRadius = 0.5f;
-        
-        //debug render
-        for (UINT i = 0; i < m_simulateParticlesBufferData.nbAttractors; ++i)
-        {
-            Matrix world = Matrix::CreateTranslation(Vector3(m_attractorList[i].position.x, m_attractorList[i].position.y, m_attractorList[i].position.z));
-            DebugRenderer::instance().pushBackModel(MeshFactory::getInstance().createAxis(), world);
-        }
-    }*/
+    }
 
     void RenderParticles::addEmitter(EmitterType type, std::string name)
     {
@@ -929,229 +754,213 @@ namespace DemoParticles
         {
             case ET_Point:
             {
-                std::unique_ptr<ParticleEmitterPoint> pointEmitter = std::make_unique<ParticleEmitterPoint>(m_deviceResources, name);
-                pointEmitter->createDeviceDependentResources();
-                m_particleEmitters.push_back(std::move(pointEmitter));
+                auto emitter = std::make_unique<ParticleEmitterPoint>(m_gfxDevice, name);
+                emitter->createDeviceDependentResources();
+                m_particleEmitters.push_back(std::move(emitter));
             }
-                break;
+            break;
             case ET_Sphere:
             {
-                std::unique_ptr<ParticleEmitterSphere> sphereEmitter = std::make_unique<ParticleEmitterSphere>(m_deviceResources, name);
-                sphereEmitter->createDeviceDependentResources();
-                m_particleEmitters.push_back(std::move(sphereEmitter));
+                auto emitter = std::make_unique<ParticleEmitterSphere>(m_gfxDevice, name);
+                emitter->createDeviceDependentResources();
+                m_particleEmitters.push_back(std::move(emitter));
             }
-                break;
+            break;
             case ET_Cube:
             {
-                std::unique_ptr<ParticleEmitterCube> cubeEmitter = std::make_unique<ParticleEmitterCube>(m_deviceResources, name);
-                cubeEmitter->createDeviceDependentResources(); 
-                m_particleEmitters.push_back(std::move(cubeEmitter));
+                auto emitter = std::make_unique<ParticleEmitterCube>(m_gfxDevice, name);
+                emitter->createDeviceDependentResources();
+                m_particleEmitters.push_back(std::move(emitter));
             }
-                break;
+            break;
             case ET_Buffer:
             {
-                std::unique_ptr<ParticleEmitterBuffer> bufferEmitter = std::make_unique<ParticleEmitterBuffer>(m_deviceResources, name);
-                bufferEmitter->createDeviceDependentResources();
-                bufferEmitter->setBuffer(m_bakedParticlesUAV);
-                bufferEmitter->setIndirectArgsBuffer(m_bakedIndirectArgsBuffer);
-                m_particleEmitters.push_back(std::move(bufferEmitter));
+                auto emitter = std::make_unique<ParticleEmitterBuffer>(m_gfxDevice, name);
+                emitter->createDeviceDependentResources();
+                emitter->setBuffer(m_bakedParticlesBuffer);
+                emitter->setIndirectArgsBuffer(m_bakedIndirectArgsBuffer);
+                m_particleEmitters.push_back(std::move(emitter));
             }
-                break;
+            break;
             case ET_Mesh:
             {
-                std::unique_ptr<ParticleEmitterMesh> meshEmitter = std::make_unique<ParticleEmitterMesh>(m_deviceResources, name);
-                meshEmitter->createDeviceDependentResources();
-                m_particleEmitters.push_back(std::move(meshEmitter));
+                auto emitter = std::make_unique<ParticleEmitterMesh>(m_gfxDevice, name);
+                emitter->createDeviceDependentResources();
+                m_particleEmitters.push_back(std::move(emitter));
             }
-                break;
+            break;
             case ET_AppendBuffer:
             {
-                std::unique_ptr<ParticleEmitterAppendBuffer> bufferEmitter = std::make_unique<ParticleEmitterAppendBuffer>(m_deviceResources, name);
-                bufferEmitter->createDeviceDependentResources();
-                bufferEmitter->setAppendBuffer(m_modelToEmit->getParticleUAV());
-                bufferEmitter->setIndirectArgsBuffer(m_modelToEmit->getIndirectArgsBuffer());
-                m_particleEmitters.push_back(std::move(bufferEmitter));
-                
-                //find a better way
+                auto emitter = std::make_unique<ParticleEmitterAppendBuffer>(m_gfxDevice, name);
+                emitter->createDeviceDependentResources();
+                emitter->setAppendBuffer(m_modelToEmit->getParticleBuffer());
+                emitter->setIndirectArgsBuffer(m_modelToEmit->getIndirectArgsBuffer());
+                m_particleEmitters.push_back(std::move(emitter));
                 m_modelToEmitEnabled = true;
             }
-                break;
+            break;
             default:
-                break;
+            break;
         }
     }
 
-	void RenderParticles::addAttractor(std::string name)
-	{
+    void RenderParticles::addAttractor(std::string name)
+    {
         if (m_attractorList.size() < MAX_ATTRACTORS)
         {
-            std::unique_ptr<ParticleAttractor> attractor = std::make_unique<ParticleAttractor>(name);
+            auto attractor = std::make_unique<ParticleAttractor>(name);
             m_attractorList.push_back(std::move(attractor));
         }
-	}
+    }
 
-	void RenderParticles::initForceField()
+    void RenderParticles::initForceField()
     {
-        std::vector<ForceField>::iterator it = std::find_if(m_forceFieldList.begin(), m_forceFieldList.end(), [&](ForceField ff)->bool { return (m_currentForceField == ff.m_fileName); });
+        auto it = std::find_if(m_forceFieldList.begin(), m_forceFieldList.end(),
+            [&](const ForceField& ff) { return m_currentForceField == ff.m_fileName; });
+
         if (it != m_forceFieldList.end())
-        //if(m_forceFieldList[m_currentlyLoadedForceField].m_loaded == false)
         {
             m_currentlyLoadedForceField = std::distance(m_forceFieldList.begin(), it);
 
-            if (m_forceFieldList[m_currentlyLoadedForceField].m_loaded == false)
+            if (!m_forceFieldList[m_currentlyLoadedForceField].m_loaded)
             {
                 FGAParser parser;
-                parser.parse(m_forceFieldList[m_currentlyLoadedForceField].m_fileName.c_str(), m_forceFieldList[m_currentlyLoadedForceField].m_content);
-
+                parser.parse(m_forceFieldList[m_currentlyLoadedForceField].m_fileName.c_str(),
+                             m_forceFieldList[m_currentlyLoadedForceField].m_content);
                 m_forceFieldList[m_currentlyLoadedForceField].m_loaded = true;
             }
 
-            D3D11_TEXTURE3D_DESC desc;
-            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-            desc.CPUAccessFlags = 0;
-            desc.Width = m_forceFieldList[m_currentlyLoadedForceField].m_content.sizeX;
-            desc.Height = m_forceFieldList[m_currentlyLoadedForceField].m_content.sizeY;
-            desc.Depth = m_forceFieldList[m_currentlyLoadedForceField].m_content.sizeZ;
-            desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-            desc.MipLevels = 1;
-            desc.Usage = D3D11_USAGE_DEFAULT;
-            desc.MiscFlags = 0;
+            const auto& content = m_forceFieldList[m_currentlyLoadedForceField].m_content;
 
-            D3D11_SUBRESOURCE_DATA data;
-            data.pSysMem = &m_forceFieldList[m_currentlyLoadedForceField].m_content.forces[0];
-            data.SysMemPitch = m_forceFieldList[m_currentlyLoadedForceField].m_content.sizeX * sizeof(Vector4);
-            data.SysMemSlicePitch = m_forceFieldList[m_currentlyLoadedForceField].m_content.sizeX * m_forceFieldList[m_currentlyLoadedForceField].m_content.sizeY * sizeof(Vector4);
+            GfxTextureDesc texDesc;
+            texDesc.width      = (uint32_t)content.sizeX;
+            texDesc.height     = (uint32_t)content.sizeY;
+            texDesc.depth      = (uint32_t)content.sizeZ;
+            texDesc.mipLevels  = 1;
+            texDesc.format     = GfxFormat::R32G32B32A32_FLOAT;
+            texDesc.initialData = content.forces.data();
+            texDesc.pitch       = (uint32_t)(content.sizeX * sizeof(DirectX::XMFLOAT4));
+            texDesc.slicePitch  = (uint32_t)(content.sizeX * content.sizeY * sizeof(DirectX::XMFLOAT4));
 
-            DX::ThrowIfFailed(
-                m_deviceResources->GetD3DDevice()->CreateTexture3D(&desc, &data, &m_forceFieldTexture)
-            );
-
-            D3D11_SHADER_RESOURCE_VIEW_DESC forceFieldTextureSRVDesc;
-            forceFieldTextureSRVDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-            forceFieldTextureSRVDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE3D;
-            forceFieldTextureSRVDesc.Texture3D.MipLevels = 1;
-            forceFieldTextureSRVDesc.Texture3D.MostDetailedMip = 0;
-
-            DX::ThrowIfFailed(
-                m_deviceResources->GetD3DDevice()->CreateShaderResourceView(m_forceFieldTexture.Get(), &forceFieldTextureSRVDesc, &m_forceFieldTextureSRV)
-            );
+            m_forceFieldTexture = m_gfxDevice->CreateTexture3D(texDesc);
         }
-        
+
+        // Load render particle shaders (once)
         if (m_renderParticleVS == nullptr)
         {
-            //NEED REFACTOR of Shader::Load to remove this 
-            std::vector<D3D11_INPUT_ELEMENT_DESC> inputElementDesc = {
-                { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
-            };
-
-            m_renderParticleVS = std::make_unique<VertexShader>(m_deviceResources);
-            m_renderParticleVS->load(L"RenderParticles_VS.cso", inputElementDesc);
+            m_renderParticleVS = m_gfxDevice->CreateVertexShader();
+            // Particles VS reads everything from SRV — load with no input layout
+            m_renderParticleVS->load(L"RenderParticles_VS.cso", nullptr, 0);
         }
 
         if (m_renderParticleGS == nullptr)
         {
-            m_renderParticleGS = std::make_unique<GeometryShader>(m_deviceResources);
+            m_renderParticleGS = m_gfxDevice->CreateGeometryShader();
             m_renderParticleGS->load(L"RenderParticles_GS.cso");
         }
 
         if (m_renderParticlePS == nullptr)
         {
-            m_renderParticlePS = std::make_unique<PixelShader>(m_deviceResources);
+            m_renderParticlePS = m_gfxDevice->CreatePixelShader();
             m_renderParticlePS->load(L"RenderParticles_PS.cso");
         }
 
         if (m_renderParticleLineGS == nullptr)
         {
-            m_renderParticleLineGS = std::make_unique<GeometryShader>(m_deviceResources);
+            m_renderParticleLineGS = m_gfxDevice->CreateGeometryShader();
             m_renderParticleLineGS->load(L"RenderParticlesLine_GS.cso");
         }
 
-        CD3D11_BUFFER_DESC constantBufferDesc(sizeof(RenderForceFieldConstantBuffer), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&constantBufferDesc, nullptr, &m_renderForceFieldConstantBuffer)
-        );
+        // Force field render constant buffer
+        {
+            GfxBufferDesc desc;
+            desc.byteWidth = sizeof(RenderForceFieldConstantBuffer);
+            desc.usage     = GfxBufferUsage::ConstantBuffer;
+            desc.debugName = "RenderForceFieldCB";
+            m_renderForceFieldConstantBuffer = m_gfxDevice->CreateBuffer(desc);
+        }
 
         if (m_renderForceFieldVS == nullptr)
         {
-            //NEED REFACTOR of Shader::Load to remove this 
-            std::vector<D3D11_INPUT_ELEMENT_DESC> inputElementDesc;
-
-            m_renderForceFieldVS = std::make_unique<VertexShader>(m_deviceResources);
-            m_renderForceFieldVS->load(L"RenderForceField_VS.cso", inputElementDesc);
+            m_renderForceFieldVS = m_gfxDevice->CreateVertexShader();
+            m_renderForceFieldVS->load(L"RenderForceField_VS.cso", nullptr, 0);
         }
 
         if (m_renderForceFieldGS == nullptr)
         {
-            m_renderForceFieldGS = std::make_unique<GeometryShader>(m_deviceResources);
+            m_renderForceFieldGS = m_gfxDevice->CreateGeometryShader();
             m_renderForceFieldGS->load(L"RenderForceField_GS.cso");
         }
 
         if (m_renderForceFieldPS == nullptr)
         {
-            m_renderForceFieldPS = std::make_unique<PixelShader>(m_deviceResources);
+            m_renderForceFieldPS = m_gfxDevice->CreatePixelShader();
             m_renderForceFieldPS->load(L"RenderForceField_PS.cso");
         }
     }
 
     void RenderParticles::initTextures()
     {
-        DX::ThrowIfFailed(
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"Particle.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"smoke.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"particlesSheet.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"particlesSheetPerso.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"smokePerso.dds", &m_particleTexture1, &m_particleTexture1SRV)
-        );  
+        m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"particlesSheetPerso.dds");
     }
 
     void RenderParticles::updateForceField()
     {
-        m_renderForceFieldConstantBufferData.size = Vector4((float)m_forceFieldList[m_currentlyLoadedForceField].m_content.sizeX, (float)m_forceFieldList[m_currentlyLoadedForceField].m_content.sizeY, (float)m_forceFieldList[m_currentlyLoadedForceField].m_content.sizeZ, 1.0f);
+        const auto& content = m_forceFieldList[m_currentlyLoadedForceField].m_content;
+
+        m_renderForceFieldConstantBufferData.size = Vector4(
+            (float)content.sizeX,
+            (float)content.sizeY,
+            (float)content.sizeZ,
+            1.0f);
 
         float scale = 0.01f;
-        Vector3 volumeOffset = m_forceFieldList[m_currentlyLoadedForceField].m_content.boundMin;
-        Vector3 volumeScale = m_forceFieldList[m_currentlyLoadedForceField].m_content.boundMax - m_forceFieldList[m_currentlyLoadedForceField].m_content.boundMin;
-        m_renderForceFieldConstantBufferData.forceFieldVolume2World = Matrix::CreateScale(volumeScale * scale) * Matrix::CreateTranslation(volumeOffset * scale);
-        //m_constantBufferData.forceFieldVolume2World = m_constantBufferData.forceFieldVolume2World.Invert();
-        m_renderForceFieldConstantBufferData.forceFieldVolume2World = m_renderForceFieldConstantBufferData.forceFieldVolume2World.Transpose();
+        Vector3 volumeOffset = content.boundMin;
+        Vector3 volumeScale  = content.boundMax - content.boundMin;
+        m_renderForceFieldConstantBufferData.forceFieldVolume2World =
+            Matrix::CreateScale(volumeScale * scale) * Matrix::CreateTranslation(volumeOffset * scale);
+        m_renderForceFieldConstantBufferData.forceFieldVolume2World =
+            m_renderForceFieldConstantBufferData.forceFieldVolume2World.Transpose();
     }
 
     void RenderParticles::renderForceField()
     {
-        auto context = m_deviceResources->GetD3DDeviceContext();
+        auto* ctx = m_gfxDevice->GetContext();
 
-        context->UpdateSubresource(m_renderForceFieldConstantBuffer.Get(), 0, nullptr, &m_renderForceFieldConstantBufferData, 0, 0);
+        ctx->UpdateConstantBuffer(m_renderForceFieldConstantBuffer.get(), &m_renderForceFieldConstantBufferData, sizeof(m_renderForceFieldConstantBufferData));
 
-        context->VSSetShader(m_renderForceFieldVS->getVertexShader(), nullptr, 0);
-        context->GSSetShader(m_renderForceFieldGS->getGeometryShader(), nullptr, 0);
-        context->PSSetShader(m_renderForceFieldPS->getPixelShader(), nullptr, 0);
+        ctx->SetVertexShader(m_renderForceFieldVS.get());
+        ctx->SetGeometryShader(m_renderForceFieldGS.get());
+        ctx->SetPixelShader(m_renderForceFieldPS.get());
 
-        ID3D11Buffer* nullVertexBuffer = nullptr;
-        UINT stride = 0;
-        UINT offset = 0;
-        context->IASetVertexBuffers(0, 1, &nullVertexBuffer, &stride, &offset);
-        context->IASetIndexBuffer(nullptr, DXGI_FORMAT_UNKNOWN, 0);
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+        ctx->SetTopology(GfxTopology::PointList);
 
-        context->VSSetConstantBuffers(4, 1, m_renderForceFieldConstantBuffer.GetAddressOf());
-        ID3D11ShaderResourceView* SRVs[] = { m_forceFieldTextureSRV.Get() };
-        context->VSSetShaderResources(0, ARRAYSIZE(SRVs), SRVs);
-        context->VSSetSamplers(0, 1, RenderStatesHelper::PointClamp().GetAddressOf());
+        ctx->BindConstantBuffer(4, m_renderForceFieldConstantBuffer.get(), GfxStage_VS | GfxStage_GS);
+        ctx->SetSampler(0, m_gfxDevice->GetSamplerState(GfxSamplerPreset::PointClamp), GfxStage_VS);
 
-        context->GSSetConstantBuffers(4, 1, m_renderForceFieldConstantBuffer.GetAddressOf());
+        // Escape: bind Texture3D SRV to VS (GfxContext has no BindVSSRV(slot, GfxTexture3D*))
+        {
+            auto* rawCtx  = static_cast<DX11Device*>(m_gfxDevice)->GetRawContext();
+            auto* dx11Tex = static_cast<DX11Texture3D*>(m_forceFieldTexture.get());
+            ID3D11ShaderResourceView* srv = dx11Tex->m_srv.Get();
+            rawCtx->VSSetShaderResources(0, 1, &srv);
+        }
 
-        const float blendFactor[4] = { 0.f, 0.f, 0.f, 0.f };
-        context->OMSetBlendState(RenderStatesHelper::Opaque().Get(), blendFactor, 0xffffffff);
-        context->RSSetState(RenderStatesHelper::CullNone().Get());
-        context->OMSetDepthStencilState(RenderStatesHelper::DepthNone().Get(), 0);
+        GfxRenderStateDesc rsDesc;
+        rsDesc.blend  = GfxBlendPreset::Opaque;
+        rsDesc.raster = GfxRasterPreset::CullNone;
+        rsDesc.depth  = GfxDepthPreset::None;
+        ctx->SetRenderState(m_gfxDevice->GetRenderState(rsDesc));
 
-        context->DrawInstanced((UINT)m_forceFieldList[m_currentlyLoadedForceField].m_content.forces.size(), 1, 0, 0);
+        ctx->DrawInstanced((uint32_t)m_forceFieldList[m_currentlyLoadedForceField].m_content.forces.size(), 1, 0, 0);
 
-        //ZeroMemory(SRVs, ARRAYSIZE(SRVs));
-        SRVs[0] = nullptr;
-        context->VSSetShaderResources(0, ARRAYSIZE(SRVs), SRVs);
-
-        context->GSSetShader(nullptr, nullptr, 0);
+        // Unbind VS SRV slot 0 (escape)
+        {
+            auto* rawCtx = static_cast<DX11Device*>(m_gfxDevice)->GetRawContext();
+            ID3D11ShaderResourceView* nullSRV = nullptr;
+            rawCtx->VSSetShaderResources(0, 1, &nullSRV);
+        }
+        ctx->SetGeometryShader(nullptr);
     }
 
     void RenderParticles::save(json& file)
@@ -1164,40 +973,37 @@ namespace DemoParticles
             file["Emitters"].push_back(emitterJson);
         }
 
-		file["Attractors"] = json::array();
-		for (auto&& attractor : m_attractorList)
-		{
-			json attractorJson;
+        file["Attractors"] = json::array();
+        for (auto&& attractor : m_attractorList)
+        {
+            json attractorJson;
             attractor->save(attractorJson);
-			file["Attractors"].push_back(attractorJson);
-		}
+            file["Attractors"].push_back(attractorJson);
+        }
 
-        file["Simulation"]["Aizama"]["Enabled"] = m_simulateParticlesBufferData.addAizama;
+        file["Simulation"]["Aizama"]["Enabled"]      = m_simulateParticlesBufferData.addAizama;
         file["Simulation"]["Aizama"]["AizamaParams1"] = { m_simulateParticlesBufferData.aizamaParams1.x, m_simulateParticlesBufferData.aizamaParams1.y, m_simulateParticlesBufferData.aizamaParams1.z, m_simulateParticlesBufferData.aizamaParams1.w };
         file["Simulation"]["Aizama"]["AizamaParams2"] = { m_simulateParticlesBufferData.aizamaParams2.x, m_simulateParticlesBufferData.aizamaParams2.y, m_simulateParticlesBufferData.aizamaParams2.z, m_simulateParticlesBufferData.aizamaParams2.w };
 
-        file["Simulation"]["Lorenz"]["Enabled"] = m_simulateParticlesBufferData.addLorenz;
+        file["Simulation"]["Lorenz"]["Enabled"]      = m_simulateParticlesBufferData.addLorenz;
         file["Simulation"]["Lorenz"]["lorenzParams1"] = { m_simulateParticlesBufferData.lorenzParams1.x, m_simulateParticlesBufferData.lorenzParams1.y, m_simulateParticlesBufferData.lorenzParams1.z, m_simulateParticlesBufferData.lorenzParams1.w };
 
-        file["Simulation"]["Lorenz"]["Enabled"] = m_simulateParticlesBufferData.addLorenz;
-
-        file["Simulation"]["ForceField"]["Enabled"] = m_simulateParticlesBufferData.addForceField;
+        file["Simulation"]["ForceField"]["Enabled"]          = m_simulateParticlesBufferData.addForceField;
         file["Simulation"]["ForceField"]["CurrentForceField"] = m_currentForceField;
-        file["Simulation"]["ForceField"]["Render"] = m_renderForceField;
-        file["Simulation"]["ForceField"]["ForceScale"] = m_simulateParticlesBufferData.forceFieldForceScale;
-        file["Simulation"]["ForceField"]["Intensity"] = m_simulateParticlesBufferData.forceFieldIntensity;
+        file["Simulation"]["ForceField"]["Render"]            = m_renderForceField;
+        file["Simulation"]["ForceField"]["ForceScale"]        = m_simulateParticlesBufferData.forceFieldForceScale;
+        file["Simulation"]["ForceField"]["Intensity"]         = m_simulateParticlesBufferData.forceFieldIntensity;
 
-        file["Simulation"]["CurlNoise"]["Enabled"] = m_simulateParticlesBufferData.addCurlNoise;
-        file["Simulation"]["CurlNoise"]["Curl Scale"] = m_simulateParticlesBufferData.curlScale;
+        file["Simulation"]["CurlNoise"]["Enabled"]          = m_simulateParticlesBufferData.addCurlNoise;
+        file["Simulation"]["CurlNoise"]["Curl Scale"]       = m_simulateParticlesBufferData.curlScale;
         file["Simulation"]["CurlNoise"]["Curl Noise Factor"] = m_simulateParticlesBufferData.curlNoiseFactor;
 
-        file["Simulation"]["Drag"]["Enabled"] = m_simulateParticlesBufferData.addDrag;
+        file["Simulation"]["Drag"]["Enabled"]          = m_simulateParticlesBufferData.addDrag;
         file["Simulation"]["Drag"]["Drag Coefficient"] = m_simulateParticlesBufferData.dragCoefficient;
     }
 
     void RenderParticles::load(json& file)
     {
-
         m_particleEmitters.clear();
         for (auto json : file["Emitters"])
         {
@@ -1206,11 +1012,11 @@ namespace DemoParticles
         }
 
         m_attractorList.clear();
-		for (auto json : file["Attractors"])
-		{
-			addAttractor(json["Name"]);
-			m_attractorList.back()->load(json);
-		}
+        for (auto json : file["Attractors"])
+        {
+            addAttractor(json["Name"]);
+            m_attractorList.back()->load(json);
+        }
 
         m_simulateParticlesBufferData.addAizama = file["Simulation"]["Aizama"]["Enabled"];
         std::vector<float> aizamaParams1 = file["Simulation"]["Aizama"]["AizamaParams1"];
@@ -1219,24 +1025,21 @@ namespace DemoParticles
         m_simulateParticlesBufferData.aizamaParams2 = Vector4(&aizamaParams2[0]);
 
         m_simulateParticlesBufferData.addLorenz = file["Simulation"]["Lorenz"]["Enabled"];
-        std::vector<float> LorenzParams1 = file["Simulation"]["Lorenz"]["lorenzParams1"];
-        m_simulateParticlesBufferData.lorenzParams1 = Vector4(&LorenzParams1[0]);
+        std::vector<float> lorenzParams1 = file["Simulation"]["Lorenz"]["lorenzParams1"];
+        m_simulateParticlesBufferData.lorenzParams1 = Vector4(&lorenzParams1[0]);
 
-        m_simulateParticlesBufferData.addLorenz = file["Simulation"]["Lorenz"]["Enabled"];
-
-        m_simulateParticlesBufferData.addForceField = file["Simulation"]["ForceField"]["Enabled"];
-        m_currentForceField = file["Simulation"]["ForceField"]["CurrentForceField"];
-
-        m_renderForceField = file["Simulation"]["ForceField"]["Render"];
+        m_simulateParticlesBufferData.addForceField    = file["Simulation"]["ForceField"]["Enabled"];
+        m_currentForceField                            = file["Simulation"]["ForceField"]["CurrentForceField"];
+        m_renderForceField                             = file["Simulation"]["ForceField"]["Render"];
         m_simulateParticlesBufferData.forceFieldForceScale = file["Simulation"]["ForceField"]["ForceScale"];
-        m_simulateParticlesBufferData.forceFieldIntensity = file["Simulation"]["ForceField"]["Intensity"];
+        m_simulateParticlesBufferData.forceFieldIntensity  = file["Simulation"]["ForceField"]["Intensity"];
 
-        m_simulateParticlesBufferData.addCurlNoise = file["Simulation"]["CurlNoise"]["Enabled"];
-        m_simulateParticlesBufferData.curlScale = file["Simulation"]["CurlNoise"]["Curl Scale"];
+        m_simulateParticlesBufferData.addCurlNoise   = file["Simulation"]["CurlNoise"]["Enabled"];
+        m_simulateParticlesBufferData.curlScale       = file["Simulation"]["CurlNoise"]["Curl Scale"];
         m_simulateParticlesBufferData.curlNoiseFactor = file["Simulation"]["CurlNoise"]["Curl Noise Factor"];
-        
-        m_simulateParticlesBufferData.addDrag = file["Simulation"]["Drag"]["Enabled"];
+
+        m_simulateParticlesBufferData.addDrag         = file["Simulation"]["Drag"]["Enabled"];
         m_simulateParticlesBufferData.dragCoefficient = file["Simulation"]["Drag"]["Drag Coefficient"];
     }
 
-}
+} // namespace DemoParticles

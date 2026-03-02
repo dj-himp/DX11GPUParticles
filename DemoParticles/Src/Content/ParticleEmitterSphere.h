@@ -2,16 +2,17 @@
 #include "IParticleEmitter.h"
 
 #include "ShaderStructures.h"
+#include "Gfx/GfxShader.h"
+#include "Gfx/GfxBuffer.h"
+#include "Gfx/GfxTexture.h"
 
 namespace DemoParticles
 {
-    class ComputeShader;
-
     class ParticleEmitterSphere : public IParticleEmitter
     {
     public:
-        ParticleEmitterSphere(const DX::DeviceResources* deviceResources, std::string name);
-        
+        ParticleEmitterSphere(GfxDevice* device, std::string name);
+
         virtual void createDeviceDependentResources() override;
 
         virtual void update(DX::StepTimer const& timer) override;
@@ -22,11 +23,11 @@ namespace DemoParticles
         virtual std::string toString() override;
 
     private:
-        
-        std::unique_ptr<ComputeShader>                      m_emitParticles;
+
+        std::unique_ptr<GfxComputeShader>                   m_emitParticles;
 
         EmitterSphereConstantBuffer                         m_emitterConstantBufferData;
-        Microsoft::WRL::ComPtr<ID3D11Buffer>                m_emitterConstantBuffer;
+        std::unique_ptr<GfxBuffer>                          m_emitterConstantBuffer;
 
         float m_lastEmitTime = 0.0f;
         bool m_needEmit = false;
@@ -37,7 +38,6 @@ namespace DemoParticles
           0.f, 0.f, 1.f, 0.f,
           0.f, 0.f, 0.f, 1.f };
 
-        //Fake world matrix to add a scale gyzmo to the "partitioning" variable
         float m_fakeWorldf[16] =
         { 1.f, 0.f, 0.f, 0.f,
           0.f, 1.f, 0.f, 0.f,
@@ -52,13 +52,10 @@ namespace DemoParticles
 
         float m_emissionRate = 10000.0f;
         float m_emissionRateAccumulation = 0.0f;
-        
-        Microsoft::WRL::ComPtr<ID3D11Resource>              m_particleTexture1;
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>    m_particleTexture1SRV;
+
+        std::unique_ptr<GfxTexture2D>                       m_particleTexture1;
         int m_uvTileX = 0;
         int m_uvTileY = 0;
-
-        //TEMP
 
         choreograph::Timeline m_timeline;
         choreograph::Output<DirectX::SimpleMath::Vector4> m_ChoreoPosition;

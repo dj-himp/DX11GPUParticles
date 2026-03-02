@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Gfx/GfxDevice.h"
+
 using json = nlohmann::json;
 
 namespace DemoParticles
@@ -21,9 +23,8 @@ namespace DemoParticles
     class IParticleEmitter
     {
     public:
-        
 
-        IParticleEmitter(const DX::DeviceResources* deviceResources, std::string name, EmitterType type);
+        IParticleEmitter(GfxDevice* device, std::string name, EmitterType type);
         virtual ~IParticleEmitter();
 
         virtual void createDeviceDependentResources() = 0;
@@ -38,7 +39,7 @@ namespace DemoParticles
 
         std::string getName() { return m_name; }
     protected:
-        const DX::DeviceResources* m_deviceResources;
+        GfxDevice* m_gfxDevice;
 
         std::string m_name;
         bool m_enabled = true;

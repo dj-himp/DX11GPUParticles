@@ -15,7 +15,7 @@ namespace DemoParticles
     class RenderModel : public IRenderable
     {
     public:
-        RenderModel(const DX::DeviceResources* deviceResources);
+        RenderModel(GfxDevice* device);
 
         void createDeviceDependentResources() override;
         void createWindowSizeDependentResources() override;
@@ -24,14 +24,13 @@ namespace DemoParticles
         void update(DX::StepTimer const& timer, Camera* camera = nullptr) override;
         void render() override;
 
-
         void RenderImGui(Camera* camera) override;
 
     private:
 
-        std::unique_ptr<ModelLoader> m_modelLoader; //TODO make a singleton or simple object not pointer
-        std::unique_ptr<Model> m_model;
-        std::unique_ptr<Camera> m_camera;
+        std::unique_ptr<ModelLoader> m_modelLoader;
+        std::unique_ptr<Model>       m_model;
+        std::unique_ptr<Camera>      m_camera;
 
         DirectX::SimpleMath::Matrix m_world;
 
@@ -43,7 +42,7 @@ namespace DemoParticles
         Microsoft::WRL::ComPtr<ID3D11Buffer> m_skinnedConstantBuffer;
 
         std::unique_ptr<VertexShader> m_modelVS;
-        std::unique_ptr<PixelShader> m_modelPS;
+        std::unique_ptr<PixelShader>  m_modelPS;
 
         //TEMP
         struct DebugBoneCS

@@ -2,15 +2,16 @@
 #include "IParticleEmitter.h"
 
 #include "ShaderStructures.h"
+#include "Gfx/GfxShader.h"
+#include "Gfx/GfxBuffer.h"
+#include "Gfx/GfxTexture.h"
 
 namespace DemoParticles
 {
-    class ComputeShader;
-
     class ParticleEmitterAppendBuffer : public IParticleEmitter
     {
     public:
-        ParticleEmitterAppendBuffer(const DX::DeviceResources* deviceResources, std::string names);
+        ParticleEmitterAppendBuffer(GfxDevice* device, std::string name);
 
         virtual void createDeviceDependentResources() override;
 
@@ -22,26 +23,24 @@ namespace DemoParticles
         virtual void load(json& file) override;
         virtual std::string toString() override;
 
-        void setAppendBuffer(Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> bufferUAV) { m_bufferUAV = bufferUAV; }
-        
-        //TODO : maybe set that in this class
-        void setIndirectArgsBuffer(Microsoft::WRL::ComPtr<ID3D11Buffer> indirectArgsBuffer) { m_indirectArgsBuffer = indirectArgsBuffer; }
+        void setAppendBuffer(GfxBuffer* buffer) { m_buffer = buffer; }
+        void setIndirectArgsBuffer(GfxBuffer* indirectArgsBuffer) { m_indirectArgsBuffer = indirectArgsBuffer; }
 
     private:
 
-        std::unique_ptr<ComputeShader>                      m_emitFromBufferParticles;
+        std::unique_ptr<GfxComputeShader>                   m_emitFromBufferParticles;
 
         EmitterFromBufferConstantBuffer                     m_emitterConstantBufferData;
-        Microsoft::WRL::ComPtr<ID3D11Buffer>                m_emitterConstantBuffer;
+        std::unique_ptr<GfxBuffer>                          m_emitterConstantBuffer;
 
-        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>   m_bufferUAV;
-        Microsoft::WRL::ComPtr<ID3D11Buffer>                m_indirectArgsBuffer;
+        // Non-owning pointers — owned by RenderModelAndEmitBuffer
+        GfxBuffer* m_buffer = nullptr;
+        GfxBuffer* m_indirectArgsBuffer = nullptr;
 
         float m_emitDelay = 1.0f / 60.0f;
         float m_currentDelay = 0.0f;
-        
-        Microsoft::WRL::ComPtr<ID3D11Resource>              m_particleTexture1;
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>    m_particleTexture1SRV;
+
+        std::unique_ptr<GfxTexture2D>                       m_particleTexture1;
         int m_uvTileX = 0;
         int m_uvTileY = 0;
     };

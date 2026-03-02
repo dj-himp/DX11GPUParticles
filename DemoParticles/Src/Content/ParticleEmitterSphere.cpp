@@ -1,8 +1,8 @@
 #include "pch.h"
 #include "ParticleEmitterSphere.h"
 
-#include "../Common/ComputeShader.h"
-#include "../Camera/Camera.h"
+#include "Camera/Camera.h"
+#include "Gfx/GfxContext.h"
 
 using namespace DirectX;
 using namespace DirectX::SimpleMath;
@@ -10,8 +10,8 @@ using namespace choreograph;
 
 namespace DemoParticles
 {
-    ParticleEmitterSphere::ParticleEmitterSphere(const DX::DeviceResources* deviceResources, std::string name)
-        : IParticleEmitter(deviceResources, name, EmitterType::ET_Sphere)
+    ParticleEmitterSphere::ParticleEmitterSphere(GfxDevice* device, std::string name)
+        : IParticleEmitter(device, name, EmitterType::ET_Sphere)
     {
         m_emitterConstantBufferData.maxSpawn = 1000;
         m_emitterConstantBufferData.position = Vector4(0.0f, 0.0f, 0.0f, 1.0f);
@@ -35,21 +35,19 @@ namespace DemoParticles
 
     void ParticleEmitterSphere::createDeviceDependentResources()
     {
-        m_emitParticles = std::make_unique<ComputeShader>(m_deviceResources);
+        m_emitParticles = m_gfxDevice->CreateComputeShader();
         m_emitParticles->load(L"EmitParticlesSphere_CS.cso");
 
-        CD3D11_BUFFER_DESC emitterConstantBufferDesc(sizeof(EmitterSphereConstantBuffer), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&emitterConstantBufferDesc, nullptr, &m_emitterConstantBuffer)
-        );
+        GfxBufferDesc cbDesc;
+        cbDesc.byteWidth = sizeof(EmitterSphereConstantBuffer);
+        cbDesc.usage     = GfxBufferUsage::ConstantBuffer;
+        m_emitterConstantBuffer = m_gfxDevice->CreateBuffer(cbDesc);
 
-        DX::ThrowIfFailed(
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"Particle.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"smoke.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"particlesSheet.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"particlesSheetPerso.dds", &m_particleTexture1, &m_particleTexture1SRV)
-            //CreateDDSTextureFromFile(m_deviceResources->GetD3DDevice(), L"smokePerso.dds", &m_particleTexture1, &m_particleTexture1SRV)
-        );
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"Particle.dds");
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"smoke.dds");
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"particlesSheet.dds");
+        m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"particlesSheetPerso.dds");
+        //m_particleTexture1 = m_gfxDevice->LoadTextureDDS(L"smokePerso.dds");
     }
 
     void ParticleEmitterSphere::update(DX::StepTimer const& timer)
@@ -93,16 +91,14 @@ namespace DemoParticles
             return;
         }
 
-        auto context = m_deviceResources->GetD3DDeviceContext();
-
-        context->UpdateSubresource(m_emitterConstantBuffer.Get(), 0, nullptr, &m_emitterConstantBufferData, 0, 0);
-
-        m_emitParticles->setConstantBuffer(4, m_emitterConstantBuffer);
-        m_emitParticles->begin();
+        auto* ctx = m_gfxDevice->GetContext();
+        ctx->UpdateConstantBuffer(m_emitterConstantBuffer.get(), &m_emitterConstantBufferData, sizeof(m_emitterConstantBufferData));
+        ctx->BindConstantBuffer(4, m_emitterConstantBuffer.get(), GfxStage_CS);
+        ctx->SetComputeShader(m_emitParticles.get());
         // div by 256 == "WARP_SIZE" (same in CS shader)
         //maxSpawn / 256 as group max so and in shader it's 256 so we spawn maxspawn aligned to 256 threads
-        m_emitParticles->start(DX::align(m_emitterConstantBufferData.maxSpawn, 256) / 256, 1, 1);
-        m_emitParticles->end();
+        ctx->Dispatch(DX::align(m_emitterConstantBufferData.maxSpawn, 256) / 256, 1, 1);
+        ctx->SetComputeShader(nullptr);
     }
 
     void ParticleEmitterSphere::RenderImGui(Camera* camera)
@@ -116,7 +112,7 @@ namespace DemoParticles
             //m_emitterConstantBufferData.uvSprite = DirectX::SimpleMath::Vector4(uvTileX * 80.0f / 480.0f + 1.0f / 480.0f, uvTileY * 80.0f / 480.0f + 1.0f / 480.0f, 80.0f / 480.0f - 1.0f / 480.0f, 80.0f / 480.0f - 1.0f / 480.0f);
             m_emitterConstantBufferData.uvSprite = DirectX::SimpleMath::Vector4(m_uvTileX * 512.0f / 2048.0f, m_uvTileY * 512.0f / 2048.0f, 512.0f / 2048.0f, 512.0f / 2048.0f);
             //m_emitterConstantBufferData.uvSprite = DirectX::SimpleMath::Vector4(0.0, 0.0, 1.0, 1.0);
-            ImGui::Image((ImTextureID)m_particleTexture1SRV.Get(), ImVec2(64.0f, 64.0f), ImVec2(m_emitterConstantBufferData.uvSprite.x, m_emitterConstantBufferData.uvSprite.y), ImVec2(m_emitterConstantBufferData.uvSprite.x + m_emitterConstantBufferData.uvSprite.z, m_emitterConstantBufferData.uvSprite.y + m_emitterConstantBufferData.uvSprite.w));
+            ImGui::Image((ImTextureID)m_particleTexture1->GetNativeHandle(), ImVec2(64.0f, 64.0f), ImVec2(m_emitterConstantBufferData.uvSprite.x, m_emitterConstantBufferData.uvSprite.y), ImVec2(m_emitterConstantBufferData.uvSprite.x + m_emitterConstantBufferData.uvSprite.z, m_emitterConstantBufferData.uvSprite.y + m_emitterConstantBufferData.uvSprite.w));
 
             //ImGui::DragInt("Max Spawn", (int*)&m_emitterConstantBufferData.maxSpawn, 1, 0, 10000000);
             ImGui::DragFloat("Emission Rate", (float*)&m_emissionRate, 1.0f, 0.0f, 10000000.0f);
@@ -130,7 +126,7 @@ namespace DemoParticles
             ImGui::DragFloat("Size Start", &m_emitterConstantBufferData.particleSizeStart, 0.01f, 0.0f, 10.0f);
             ImGui::DragFloat("Size End", &m_emitterConstantBufferData.particleSizeEnd, 0.01f, 0.0f, 10.0f);
 
-            
+
             ImGuizmo::DecomposeMatrixToComponents(m_worldf, (float*)&m_emitterConstantBufferData.position, (float*)&m_rotation[0], (float*)&m_emitterConstantBufferData.scale);
             ImGui::DragFloat3("Position", (float*)&m_emitterConstantBufferData.position, 0.01f);
             ImGui::DragFloat3("Scale", (float*)&m_emitterConstantBufferData.scale, 0.01f);
@@ -174,7 +170,7 @@ namespace DemoParticles
                 useScaleForPartitioning = false;
                 m_guizmoHidden = false;
             }
-            
+
             ImGui::SameLine();
             if (ImGui::RadioButton("Rotation", m_guizmoOperation == ImGuizmo::ROTATE && useScaleForPartitioning == false && m_guizmoHidden == false))
             {
@@ -258,7 +254,7 @@ namespace DemoParticles
         m_emitterConstantBufferData.position = Vector4(&position[0]);
         std::vector<float> scale =                                                          file["Scale"];
         m_emitterConstantBufferData.scale = Vector4(&scale[0]);
-        
+
         std::vector<float> defaultRotation = { 0.0f, 0.0f, 0.0f };
         m_rotation =                                                                        file.value("Rotation", defaultRotation);
         m_emitterConstantBufferData.rotation = Matrix::CreateRotationX(m_rotation[0]) * Matrix::CreateRotationY(m_rotation[1]) * Matrix::CreateRotationZ(m_rotation[2]);
@@ -278,7 +274,7 @@ namespace DemoParticles
 
         float rotation[3] = { 0.0f, 0.0f, 0.0f };
         ImGuizmo::RecomposeMatrixFromComponentsRadians((float*)&m_emitterConstantBufferData.position, (float*)&m_rotation[0], (float*)&m_emitterConstantBufferData.scale, m_worldf);
-        
+
 
         ImGuizmo::RecomposeMatrixFromComponents((float*)&m_emitterConstantBufferData.position, (float*)&rotation, (float*)&m_emitterConstantBufferData.partitioning, m_fakeWorldf);
     }

@@ -4,18 +4,19 @@
 
 #include "../Model/MeshFactory.h"
 #include "ShaderStructures.h"
+#include "Gfx/GfxShader.h"
+#include "Gfx/GfxBuffer.h"
+#include "Gfx/GfxTexture.h"
 
 namespace DemoParticles
 {
     class Model;
     class Camera;
-    class VertexShader;
-    class PixelShader;
 
     class RenderFullscreenQuad : public IRenderable
     {
     public:
-        RenderFullscreenQuad(const DX::DeviceResources* deviceResources);
+        RenderFullscreenQuad(GfxDevice* device);
 
         void createDeviceDependentResources() override;
         void createWindowSizeDependentResources() override;
@@ -25,19 +26,20 @@ namespace DemoParticles
         void render() override;
 
         void setPosScale(const DirectX::SimpleMath::Matrix posScale);
-        void setTexture(const Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> texture);
+        void setTexture(GfxRenderTarget* rt) { m_textureRT = rt; }
 
     private:
 
-        std::unique_ptr<Model> m_quad;
-        std::unique_ptr<VertexShader> m_quadVS;
-        std::unique_ptr<PixelShader> m_quadPS;
+        std::unique_ptr<Model>           m_quad;
+        std::unique_ptr<GfxVertexShader> m_quadVS;
+        std::unique_ptr<GfxPixelShader>  m_quadPS;
 
-        QuadConstantBuffer   m_constantBufferData;
+        QuadConstantBuffer              m_constantBufferData;
+        std::unique_ptr<GfxBuffer>      m_constantBuffer;
 
         DirectX::SimpleMath::Matrix m_posScale;
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_texture;
+        GfxRenderTarget*            m_textureRT = nullptr;
 
-        Microsoft::WRL::ComPtr<ID3D11SamplerState> m_pointSamplerState;
+        GfxSamplerState*            m_pointSamplerState = nullptr;
     };
 }

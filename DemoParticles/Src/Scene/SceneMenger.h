@@ -2,23 +2,22 @@
 #include "IScene.h"
 
 #include "Content/ShaderStructures.h"
+#include "Gfx/GfxShader.h"
+#include "Gfx/GfxBuffer.h"
+#include "Gfx/GfxTexture.h"
 
 namespace DemoParticles
 {
     class MengerRenderer;
     class BakeModelParticles;
-    class RenderTarget;
     class RenderFullscreenQuad;
-    class ComputeShader;
     class RenderParticles;
-    class RenderForceField;
-    class RenderModelAndEmitBuffer;
     class RenderModel;
 
     class SceneMenger : public IScene
     {
     public:
-        SceneMenger(const DX::DeviceResources* deviceResources);
+        SceneMenger(GfxDevice* device);
         ~SceneMenger();
 
         virtual void createDeviceDependentResources() override;
@@ -31,48 +30,42 @@ namespace DemoParticles
         virtual void save(json& file) override;
         virtual void load(json& file) override;
 
-
-        //TEMP
         int getCurrentParticlesCount();
+
     private:
 
-        //std::unique_ptr<MengerRenderer> m_mengerRenderer;
-        std::unique_ptr<BakeModelParticles> m_bakeModelParticles;
-        std::unique_ptr<RenderFullscreenQuad> m_fullScreenQuad;
-        std::unique_ptr<RenderParticles> m_renderParticles;
-        std::unique_ptr<RenderModel> m_renderModel;
+        std::unique_ptr<BakeModelParticles>     m_bakeModelParticles;
+        std::unique_ptr<RenderFullscreenQuad>   m_fullScreenQuad;
+        std::unique_ptr<RenderParticles>        m_renderParticles;
+        std::unique_ptr<RenderModel>            m_renderModel;
 
+        // Bake render targets
+        std::unique_ptr<GfxRenderTarget>        m_rtBakePositions;
+        std::unique_ptr<GfxRenderTarget>        m_rtBakeNormals;
 
-        std::unique_ptr<RenderTarget> m_rtBakePositions;
-        std::unique_ptr<RenderTarget> m_rtBakeNormals;
+        std::unique_ptr<GfxComputeShader>       m_computePackParticle;
 
-        std::unique_ptr<ComputeShader> m_computePackParticle;
-
-        bool                            m_bakingDone = false;
+        bool                                    m_bakingDone = false;
 
         SceneConstantBuffer                     m_sceneConstantBufferData;
-        Microsoft::WRL::ComPtr<ID3D11Buffer>    m_sceneConstantBuffer;
+        std::unique_ptr<GfxBuffer>              m_sceneConstantBuffer;
 
-
-        //baking
+        // Baking
         struct BackedParticle
         {
             DirectX::SimpleMath::Vector4 position;
             DirectX::SimpleMath::Vector4 normal;
         };
 
-        std::unique_ptr<ComputeShader> m_packShader;
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_backedBuffer;
-        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> m_bakedUAV;
+        std::unique_ptr<GfxBuffer>              m_backedBuffer;
 
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_indirectComputeArgsBuffer;
-        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> m_indirectComputeArgsUAV;
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_indirectComputeConstantBuffer;
+        std::unique_ptr<GfxBuffer>              m_indirectComputeArgsBuffer;
+        std::unique_ptr<GfxBuffer>              m_indirectComputeConstantBuffer;
 
-        std::unique_ptr<ComputeShader> m_initIndirectComputeArgsShader;
+        std::unique_ptr<GfxComputeShader>       m_initIndirectComputeArgsShader;
 
         D3D11_VIEWPORT m_bakingViewport;
 
-        int m_maxBakeBufferSize;
+        int m_maxBakeBufferSize = 0;
     };
 }

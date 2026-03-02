@@ -1,20 +1,19 @@
 #pragma once
 
 #include "Common\StepTimer.h"
+#include "Gfx/GfxDevice.h"
 
 using json = nlohmann::json;
 
 namespace DemoParticles
 {
     class Camera;
-    class Shader;
-    class Model;
 
     class IRenderable
     {
     public:
 
-        IRenderable(const DX::DeviceResources* deviceResources);
+        IRenderable(GfxDevice* device);
         virtual ~IRenderable();
 
         virtual void createDeviceDependentResources() = 0;
@@ -29,9 +28,7 @@ namespace DemoParticles
 
     protected:
 
-        const DX::DeviceResources* m_deviceResources;
+        GfxDevice* m_gfxDevice;
 
-        Microsoft::WRL::ComPtr<ID3D11Buffer>                m_constantBuffer;
-        
     };
 }

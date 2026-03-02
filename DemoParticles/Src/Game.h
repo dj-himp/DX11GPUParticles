@@ -4,8 +4,9 @@
 
 #pragma once
 
-#include "Common/DeviceResources.h"
+#include "Gfx/DX11/DX11Device.h"
 #include "Common/StepTimer.h"
+#include "Gfx/GfxDevice.h"
 
 
 namespace DemoParticles
@@ -18,7 +19,7 @@ namespace DemoParticles
 
 // A basic game implementation that creates a D3D11 device and
 // provides a game loop.
-class Game final : public DX::IDeviceNotify
+class Game final : public DemoParticles::IGfxDeviceNotify
 {
 public:
 
@@ -31,7 +32,7 @@ public:
     // Basic game loop
     void Tick();
 
-    // IDeviceNotify
+    // IGfxDeviceNotify
     virtual void OnDeviceLost() override;
     virtual void OnDeviceRestored() override;
 
@@ -65,8 +66,8 @@ private:
 
     std::filesystem::path m_currentSave = "";
 
-    // Device resources.
-    std::unique_ptr<DX::DeviceResources>    m_deviceResources;
+    // Device (concrete DX11, only this file sees the concrete type)
+    std::unique_ptr<DemoParticles::DX11Device> m_gfxDevice;
 
     // Rendering loop timer.
     DX::StepTimer                           m_timer;
@@ -76,7 +77,7 @@ private:
     std::unique_ptr<DemoParticles::InputManager> m_inputManager;
 
     std::vector<std::unique_ptr<DemoParticles::IRenderable>> m_renderables;
-    
+
     std::unique_ptr<DemoParticles::SceneMenger> m_sceneMenger;
 
     std::unique_ptr<DemoParticles::CameraControllerFPS> m_cameraControllerFPS;

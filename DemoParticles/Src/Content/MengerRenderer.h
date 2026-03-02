@@ -14,7 +14,7 @@ namespace DemoParticles
     class MengerRenderer : public IRenderable
     {
     public:
-        MengerRenderer(const DX::DeviceResources* deviceResources);
+        MengerRenderer(GfxDevice* device);
 
         virtual void createDeviceDependentResources() override;
         virtual void createWindowSizeDependentResources() override;
@@ -25,13 +25,12 @@ namespace DemoParticles
 
     private:
 
-        std::unique_ptr<MeshFactory> m_meshFactory; //TODO probably make it as a singleton
-        std::unique_ptr<Model> m_quad;
+        std::unique_ptr<MeshFactory> m_meshFactory;
+        std::unique_ptr<Model>       m_quad;
 
         std::unique_ptr<VertexShader> m_mengerShaderVS;
-        std::unique_ptr<PixelShader> m_mengerShaderPS;
+        std::unique_ptr<PixelShader>  m_mengerShaderPS;
 
         DirectX::SimpleMath::Matrix m_posScale;
     };
 }
-

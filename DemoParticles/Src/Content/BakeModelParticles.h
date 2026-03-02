@@ -3,20 +3,19 @@
 #include "IRenderable.h"
 
 #include "ShaderStructures.h"
+#include "Gfx/GfxShader.h"
+#include "Gfx/GfxBuffer.h"
 
 namespace DemoParticles
 {
     class Model;
     class ModelLoader;
     class Camera;
-    class RenderTarget;
-    class VertexShader;
-    class PixelShader;
 
     class BakeModelParticles : public IRenderable
     {
     public:
-        BakeModelParticles(const DX::DeviceResources* deviceResources);
+        BakeModelParticles(GfxDevice* device);
 
         void createDeviceDependentResources() override;
         void createWindowSizeDependentResources() override;
@@ -29,17 +28,18 @@ namespace DemoParticles
 
         void updateConstantBuffer();
 
-        std::unique_ptr<ModelLoader> m_modelLoader; //TODO make a singleton or simple object not pointer
-        std::unique_ptr<Model> m_model;
-        std::unique_ptr<Camera> m_camera;
+        std::unique_ptr<ModelLoader> m_modelLoader;
+        std::unique_ptr<Model>       m_model;
+        std::unique_ptr<Camera>      m_camera;
 
         DirectX::SimpleMath::Matrix m_world;
 
         DirectX::SimpleMath::Vector3 m_position = DirectX::SimpleMath::Vector3(0.0f);
 
-        WorldConstantBuffer m_constantBufferData;
+        WorldConstantBuffer             m_constantBufferData;
+        std::unique_ptr<GfxBuffer>      m_constantBuffer;
 
-        std::unique_ptr<VertexShader> m_bakeVS;
-        std::unique_ptr<PixelShader> m_bakePS;
+        std::unique_ptr<GfxVertexShader> m_bakeVS;
+        std::unique_ptr<GfxPixelShader>  m_bakePS;
     };
 }

@@ -4,27 +4,28 @@
 #include "Camera/CameraControllerFPS.h"
 #include "Camera/Camera.h"
 #include "Content/MengerRenderer.h"
-#include "Common/RenderTarget.h"
 #include "Content/BakeModelParticles.h"
 #include "Content/RenderFullscreenQuad.h"
 #include "Content/RenderParticles.h"
-#include "Common/ComputeShader.h"
-#include "Common/InputManager.h"
 #include "Content/RenderModel.h"
+#include "Common/InputManager.h"
+#include "Gfx/GfxContext.h"
+#include "Gfx/DX11/DX11Device.h"    // escape hatch — baking viewport + RT save/restore
+#include "Gfx/DX11/DX11Texture.h"   // escape hatch — access DX11RenderTarget::m_rtv
 
 using namespace DirectX;
 using namespace DirectX::SimpleMath;
 
 namespace DemoParticles
 {
-    SceneMenger::SceneMenger(const DX::DeviceResources* deviceResources)
-        : IScene(deviceResources)
+    SceneMenger::SceneMenger(GfxDevice* device)
+        : IScene(device)
     {
-        //m_mengerRenderer = std::make_unique<MengerRenderer>(deviceResources);
-        //m_bakeModelParticles = std::make_unique<BakeModelParticles>(deviceResources);
-        m_fullScreenQuad = std::make_unique<RenderFullscreenQuad>(deviceResources);
-        m_renderParticles = std::make_unique<RenderParticles>(deviceResources);
-        m_renderModel = std::make_unique<RenderModel>(deviceResources);
+        //m_mengerRenderer = std::make_unique<MengerRenderer>(m_gfxDevice);
+        //m_bakeModelParticles = std::make_unique<BakeModelParticles>(m_gfxDevice);
+        m_fullScreenQuad  = std::make_unique<RenderFullscreenQuad>(m_gfxDevice);
+        m_renderParticles = std::make_unique<RenderParticles>(m_gfxDevice);
+        m_renderModel     = std::make_unique<RenderModel>(m_gfxDevice);
     }
 
     SceneMenger::~SceneMenger()
@@ -33,83 +34,54 @@ namespace DemoParticles
 
     void SceneMenger::createDeviceDependentResources()
     {
-        float width = 1024.0f;
+        float width  = 1024.0f;
         float height = 720.0f;
-        m_bakingViewport = CD3D11_VIEWPORT(0.0f, 0.0f, width, height);
 
-        m_rtBakePositions = std::make_unique<RenderTarget>(m_deviceResources, DXGI_FORMAT_R16G16B16A16_FLOAT, (UINT)width, (UINT)height);
-        m_rtBakeNormals = std::make_unique<RenderTarget>(m_deviceResources, DXGI_FORMAT_R16G16B16A16_FLOAT, (UINT)width, (UINT)height);
+        // Raw D3D11_VIEWPORT struct (escape: needed for OMSetRenderTargets path in render())
+        m_bakingViewport = { 0.0f, 0.0f, width, height, 0.0f, 1.0f };
 
-        m_computePackParticle = std::make_unique<ComputeShader>(m_deviceResources);// , 2, true);
+        m_rtBakePositions = m_gfxDevice->CreateRenderTarget((uint32_t)width, (uint32_t)height,
+                                                             GfxFormat::R16G16B16A16_FLOAT);
+        m_rtBakeNormals   = m_gfxDevice->CreateRenderTarget((uint32_t)width, (uint32_t)height,
+                                                             GfxFormat::R16G16B16A16_FLOAT);
+
+        m_computePackParticle = m_gfxDevice->CreateComputeShader();
         m_computePackParticle->load(L"PackParticles_CS.cso");
 
-        CD3D11_BUFFER_DESC desc(sizeof(m_sceneConstantBufferData), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&desc, nullptr, &m_sceneConstantBuffer)
-        );
+        // Scene constant buffer (slot 0, all stages)
+        GfxBufferDesc sceneDesc;
+        sceneDesc.byteWidth = sizeof(m_sceneConstantBufferData);
+        sceneDesc.usage     = GfxBufferUsage::ConstantBuffer;
+        m_sceneConstantBuffer = m_gfxDevice->CreateBuffer(sceneDesc);
 
-        //baking
-
+        // Baking setup
         m_maxBakeBufferSize = (int)(width * height);
 
-        D3D11_BUFFER_DESC bakeBufferDesc;
-        bakeBufferDesc.Usage = D3D11_USAGE_DEFAULT;
-        bakeBufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-        bakeBufferDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-        bakeBufferDesc.ByteWidth = sizeof(BackedParticle) * m_maxBakeBufferSize;
-        bakeBufferDesc.StructureByteStride = sizeof(BackedParticle);
-        bakeBufferDesc.CPUAccessFlags = 0;
+        // Backed particle buffer — RWStructuredBuffer + IncrementCounter in PackParticles_CS
+        GfxBufferDesc backedDesc;
+        backedDesc.byteWidth       = sizeof(BackedParticle) * m_maxBakeBufferSize;
+        backedDesc.structureStride = sizeof(BackedParticle);
+        backedDesc.usage           = GfxBufferUsage::CounterBuffer;
+        m_backedBuffer = m_gfxDevice->CreateBuffer(backedDesc);
 
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&bakeBufferDesc, nullptr, &m_backedBuffer)
-        );
+        // Indirect compute args buffer (3 × UINT, written as RWBuffer<uint> in shader)
+        GfxBufferDesc indirectDesc;
+        indirectDesc.byteWidth = 3 * sizeof(UINT);
+        indirectDesc.usage     = GfxBufferUsage::IndirectArgs;
+        m_indirectComputeArgsBuffer = m_gfxDevice->CreateBuffer(indirectDesc);
 
-        D3D11_UNORDERED_ACCESS_VIEW_DESC bakeUAVDesc;
-        bakeUAVDesc.Format = DXGI_FORMAT_UNKNOWN;
-        bakeUAVDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        bakeUAVDesc.Buffer.FirstElement = 0;
-        bakeUAVDesc.Buffer.NumElements = m_maxBakeBufferSize;
-        bakeUAVDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_COUNTER;
+        // Constant buffer for InitIndirectComputeArgs1D_CS
+        GfxBufferDesc initArgsCBDesc;
+        initArgsCBDesc.byteWidth = sizeof(InitIndirectComputeArgs1DConstantBuffer);
+        initArgsCBDesc.usage     = GfxBufferUsage::ConstantBuffer;
+        m_indirectComputeConstantBuffer = m_gfxDevice->CreateBuffer(initArgsCBDesc);
 
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_backedBuffer.Get(), &bakeUAVDesc, &m_bakedUAV)
-        );
-
-
-        //indirect compute Args
-        D3D11_BUFFER_DESC indirectComputeArgsBufferDesc;
-        indirectComputeArgsBufferDesc.Usage = D3D11_USAGE_DEFAULT;
-        indirectComputeArgsBufferDesc.ByteWidth = 3 * sizeof(UINT);
-        indirectComputeArgsBufferDesc.StructureByteStride = sizeof(UINT);
-        indirectComputeArgsBufferDesc.CPUAccessFlags = 0;
-        indirectComputeArgsBufferDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
-        indirectComputeArgsBufferDesc.MiscFlags = D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&indirectComputeArgsBufferDesc, nullptr, &m_indirectComputeArgsBuffer)
-        );
-
-        D3D11_UNORDERED_ACCESS_VIEW_DESC indirectComputeArgsUAVDesc;
-        indirectComputeArgsUAVDesc.Format = DXGI_FORMAT_R32_UINT;
-        indirectComputeArgsUAVDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-        indirectComputeArgsUAVDesc.Buffer.FirstElement = 0;
-        indirectComputeArgsUAVDesc.Buffer.NumElements = 3;
-        indirectComputeArgsUAVDesc.Buffer.Flags = 0;
-
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateUnorderedAccessView(m_indirectComputeArgsBuffer.Get(), &indirectComputeArgsUAVDesc, &m_indirectComputeArgsUAV)
-        );
-
-        CD3D11_BUFFER_DESC indirectArgsDesc(sizeof(InitIndirectComputeArgs1DConstantBuffer), D3D11_BIND_CONSTANT_BUFFER);
-        DX::ThrowIfFailed(
-            m_deviceResources->GetD3DDevice()->CreateBuffer(&indirectArgsDesc, nullptr, &m_indirectComputeConstantBuffer)
-        );
-
-        m_initIndirectComputeArgsShader = std::make_unique<ComputeShader>(m_deviceResources);
+        m_initIndirectComputeArgsShader = m_gfxDevice->CreateComputeShader();
         m_initIndirectComputeArgsShader->load(L"InitIndirectComputeArgs1D_CS.cso");
 
-        m_renderParticles->setBakedIndirectArgs(m_indirectComputeArgsBuffer);
-        m_renderParticles->setBakedParticleUAV(m_bakedUAV);
+        // Pass baked buffers to RenderParticles (non-owning raw pointers)
+        m_renderParticles->setBakedIndirectArgs(m_indirectComputeArgsBuffer.get());
+        m_renderParticles->setBakedParticleBuffer(m_backedBuffer.get());
 
         //m_mengerRenderer->createDeviceDependentResources();
         //m_bakeModelParticles->createDeviceDependentResources();
@@ -120,12 +92,8 @@ namespace DemoParticles
 
     void SceneMenger::createWindowSizeDependentResources()
     {
-        auto context = m_deviceResources->GetD3DDeviceContext();
-
-        D3D11_VIEWPORT viewport = m_deviceResources->GetScreenViewport();
-        context->RSSetViewports(1, &viewport);
-
-        Matrix posScale = Matrix::CreateTranslation(0.0f, 0.0f, 0.0f) * Matrix::CreateScale(0.5f, 0.5f, 1.0f);
+        Matrix posScale = Matrix::CreateTranslation(0.0f, 0.0f, 0.0f)
+                        * Matrix::CreateScale(0.5f, 0.5f, 1.0f);
         m_fullScreenQuad->setPosScale(posScale);
 
         //m_mengerRenderer->createWindowSizeDependentResources();
@@ -142,42 +110,34 @@ namespace DemoParticles
 
     void SceneMenger::update(DX::StepTimer const& timer, Camera* camera /*= nullptr*/)
     {
-        m_sceneConstantBufferData.view = camera->getView().Transpose();
+        m_sceneConstantBufferData.view       = camera->getView().Transpose();
         m_sceneConstantBufferData.projection = camera->getProjection().Transpose();
         Matrix viewProj = camera->getView() * camera->getProjection();
-        m_sceneConstantBufferData.viewProj = viewProj.Transpose();
-        
+        m_sceneConstantBufferData.viewProj   = viewProj.Transpose();
+
         std::vector<Vector3> corners = camera->getFrustrumCorners();
         m_sceneConstantBufferData.frustumCorner[0] = DX::toVector4(corners[4]);
         m_sceneConstantBufferData.frustumCorner[1] = DX::toVector4(corners[5]);
         m_sceneConstantBufferData.frustumCorner[2] = DX::toVector4(corners[6]);
         m_sceneConstantBufferData.frustumCorner[3] = DX::toVector4(corners[7]);
-        
-        m_sceneConstantBufferData.camPosition = DX::toVector4(camera->getPosition());
+
+        m_sceneConstantBufferData.camPosition  = DX::toVector4(camera->getPosition());
         m_sceneConstantBufferData.camDirection = DX::toVector4(camera->getForward());
 
         Vector4 sunDirection = Vector4(0.5f, -0.5f, -0.5f, 1.0f);
         sunDirection.Normalize();
-        m_sceneConstantBufferData.sunDirection = sunDirection;
-        m_sceneConstantBufferData.sunColor = Vector4(1.0f, 0.6f, 0.05f, 3.0f);
-        m_sceneConstantBufferData.sunSpecColor = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+        m_sceneConstantBufferData.sunDirection    = sunDirection;
+        m_sceneConstantBufferData.sunColor        = Vector4(1.0f, 0.6f, 0.05f, 3.0f);
+        m_sceneConstantBufferData.sunSpecColor    = Vector4(1.0f, 1.0f, 1.0f, 1.0f);
         m_sceneConstantBufferData.sceneAmbientPower = 0.1f;
 
-        m_sceneConstantBufferData.time = (float)timer.GetTotalSeconds();
-        
-        static bool started = true;
-        if (InputManager::isKeyDown(Keyboard::B))
-        {
-            started = true;
-        }
-        if (InputManager::isKeyDown(Keyboard::C))
-        {
-            started = false;
-        }
-
-        m_sceneConstantBufferData.dt = started ? (float)timer.GetElapsedSeconds() : 0.0f;
+        m_sceneConstantBufferData.time    = (float)timer.GetTotalSeconds();
         m_sceneConstantBufferData.rngSeed = (float)std::rand();
 
+        static bool started = true;
+        if (InputManager::isKeyDown(Keyboard::B)) started = true;
+        if (InputManager::isKeyDown(Keyboard::C)) started = false;
+        m_sceneConstantBufferData.dt = started ? (float)timer.GetElapsedSeconds() : 0.0f;
 
         //m_mengerRenderer->update(timer, camera);
         //m_bakeModelParticles->update(timer);
@@ -188,78 +148,71 @@ namespace DemoParticles
 
     void SceneMenger::render()
     {
-        auto context = m_deviceResources->GetD3DDeviceContext();
+        auto* ctx    = m_gfxDevice->GetContext();
+        // Escape hatch for baking viewport + RT save/restore (GfxContext has no GetRenderTargets)
+        auto* rawCtx = static_cast<DX11Device*>(m_gfxDevice)->GetRawContext();
 
-        context->UpdateSubresource(m_sceneConstantBuffer.Get(), 0, nullptr, &m_sceneConstantBufferData, 0, 0);
-        context->CSSetConstantBuffers(0, 1, m_sceneConstantBuffer.GetAddressOf());
-        context->VSSetConstantBuffers(0, 1, m_sceneConstantBuffer.GetAddressOf());
-        context->GSSetConstantBuffers(0, 1, m_sceneConstantBuffer.GetAddressOf());
-        context->PSSetConstantBuffers(0, 1, m_sceneConstantBuffer.GetAddressOf());
+        ctx->UpdateConstantBuffer(m_sceneConstantBuffer.get(),
+                                  &m_sceneConstantBufferData,
+                                  sizeof(m_sceneConstantBufferData));
+        ctx->BindConstantBuffer(0, m_sceneConstantBuffer.get(), GfxStage_All);
 
-        //m_bakingDone = true;
         if (!m_bakingDone)
         {
-            //save previously bound renderTargets
+            // Save currently bound render targets
             const int nbRT = 2;
-            ID3D11RenderTargetView* previousRenderTargets[nbRT];
-            ID3D11DepthStencilView* previousDepthStencil;
-            context->OMGetRenderTargets(nbRT, previousRenderTargets, &previousDepthStencil);
+            ID3D11RenderTargetView* previousRTs[nbRT] = {};
+            ID3D11DepthStencilView* previousDS        = nullptr;
+            rawCtx->OMGetRenderTargets(nbRT, previousRTs, &previousDS);
 
-            ID3D11RenderTargetView* renderTargets[2] = { m_rtBakePositions->getRenderTargetView().Get(), m_rtBakeNormals->getRenderTargetView().Get() };
-            context->OMSetRenderTargets(2, renderTargets, nullptr);
+            // Bind bake render targets (escape: DX11RenderTarget::m_rtv)
+            auto* posRT  = static_cast<DX11RenderTarget*>(m_rtBakePositions.get());
+            auto* normRT = static_cast<DX11RenderTarget*>(m_rtBakeNormals.get());
+            ID3D11RenderTargetView* bakeRTVs[2] = { posRT->m_rtv.Get(), normRT->m_rtv.Get() };
+            rawCtx->OMSetRenderTargets(2, bakeRTVs, nullptr);
+            rawCtx->RSSetViewports(1, &m_bakingViewport);
 
-            context->RSSetViewports(1, &m_bakingViewport);
-            context->ClearRenderTargetView(renderTargets[0], Colors::Transparent);
-            context->ClearRenderTargetView(renderTargets[1], Colors::Transparent);
+            static const float transparent[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+            rawCtx->ClearRenderTargetView(bakeRTVs[0], transparent);
+            rawCtx->ClearRenderTargetView(bakeRTVs[1], transparent);
 
             //m_bakeModelParticles->render();
 
-            D3D11_VIEWPORT viewport = m_deviceResources->GetScreenViewport();
-            context->RSSetViewports(1, &viewport);
+            // Restore screen viewport + previous render targets
+            D3D11_VIEWPORT screenViewport =
+                static_cast<DX11Device*>(m_gfxDevice)->GetDeviceResources()->GetScreenViewport();
+            rawCtx->RSSetViewports(1, &screenViewport);
+            rawCtx->OMSetRenderTargets(nbRT, previousRTs, previousDS);
 
-            context->OMSetRenderTargets(nbRT, previousRenderTargets, previousDepthStencil);
+            // OMGetRenderTargets AddRefs — release to balance
+            for (auto* rtv : previousRTs) if (rtv) rtv->Release();
+            if (previousDS) previousDS->Release();
 
-            //OMGetRenderTargets increment the COM refcount so need to release to decrement the count
-            //TODO find a better way to handle this
-            for (int i = 0; i < nbRT; ++i)
-            {
-                if (previousRenderTargets[i])
-                {
-                    previousRenderTargets[i]->Release();
-                }
-            }
-            if (previousDepthStencil)
-            {
-                previousDepthStencil->Release();
-            }
+            // Pack baked positions/normals into the structured counter buffer
+            ctx->BindComputeSRV(0, m_rtBakePositions.get());
+            ctx->BindComputeSRV(1, m_rtBakeNormals.get());
+            // appendMode=true selects counterUAV for CounterBuffer; initialCount=0 resets counter
+            ctx->BindComputeUAV(0, m_backedBuffer.get(), /*appendMode=*/true, /*initialCount=*/0);
+            ctx->BindComputeUAV(1, m_indirectComputeArgsBuffer.get());
+            ctx->SetComputeShader(m_computePackParticle.get());
+            ctx->Dispatch(32, 22, 1);
+            ctx->SetComputeShader(nullptr);
+            ctx->UnbindComputeSRV(0);
+            ctx->UnbindComputeSRV(1);
+            ctx->UnbindComputeUAV(0);
+            ctx->UnbindComputeUAV(1);
 
-            m_computePackParticle->begin();
-            m_computePackParticle->setSRV(0, m_rtBakePositions->getShaderResourceView());
-            m_computePackParticle->setSRV(1, m_rtBakeNormals->getShaderResourceView());
-            UINT initialCount[] = { 0 };
-            m_computePackParticle->setUAV(0, m_bakedUAV, initialCount);
-            m_computePackParticle->setUAV(1, m_indirectComputeArgsUAV);
-            m_computePackParticle->start(32, 22, 1);
-            m_computePackParticle->end();
-            m_computePackParticle->setSRV(0, nullptr);
-            m_computePackParticle->setSRV(1, nullptr);
-            m_computePackParticle->setUAV(0, nullptr);
-            m_computePackParticle->setUAV(1, nullptr);
-
+            // Initialize indirect compute args (thread group count based on packed count)
             InitIndirectComputeArgs1DConstantBuffer initBufferData;
-            initBufferData.nbThreadGroupX = 256; //see in emit compute shader
-            context->UpdateSubresource(m_indirectComputeConstantBuffer.Get(), 0, nullptr, &initBufferData, 0, 0);
-
-
-            m_initIndirectComputeArgsShader->begin();
-            m_initIndirectComputeArgsShader->setConstantBuffer(4, m_indirectComputeConstantBuffer);
-            m_initIndirectComputeArgsShader->setUAV(0, m_indirectComputeArgsUAV);
-            m_initIndirectComputeArgsShader->start(1, 1, 1);
-            m_initIndirectComputeArgsShader->end();
-            m_initIndirectComputeArgsShader->setUAV(0, nullptr);
-
-            //m_renderParticles->setBakedIndirectArgs(m_indirectComputeArgsBuffer);
-            //m_renderParticles->setBakedParticleUAV(m_bakedUAV);
+            initBufferData.nbThreadGroupX = 256; // see emit compute shader
+            ctx->UpdateConstantBuffer(m_indirectComputeConstantBuffer.get(),
+                                      &initBufferData, sizeof(initBufferData));
+            ctx->BindConstantBuffer(4, m_indirectComputeConstantBuffer.get(), GfxStage_CS);
+            ctx->BindComputeUAV(0, m_indirectComputeArgsBuffer.get());
+            ctx->SetComputeShader(m_initIndirectComputeArgsShader.get());
+            ctx->Dispatch(1, 1, 1);
+            ctx->SetComputeShader(nullptr);
+            ctx->UnbindComputeUAV(0);
 
             m_bakingDone = true;
         }
@@ -268,8 +221,7 @@ namespace DemoParticles
         m_renderParticles->render();
         //m_renderForceField->render();
 
-        //m_fullScreenQuad->setTexture(m_computePackParticle->getRenderTarget(0)->getShaderResourceView());
-        //m_fullScreenQuad->setTexture(m_rtBakePositions->getShaderResourceView().Get());
+        //m_fullScreenQuad->setTexture(m_rtBakePositions.get());
         //m_fullScreenQuad->render();
 
         //m_renderModel->render();
@@ -291,10 +243,8 @@ namespace DemoParticles
         m_renderParticles->load(file);
     }
 
-    //TEMP
     int SceneMenger::getCurrentParticlesCount()
     {
         return m_renderParticles->getCurrentParticlesCount();
     }
-
 }

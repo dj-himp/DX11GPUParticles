@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Common\StepTimer.h"
+#include "Gfx/GfxDevice.h"
 
 using json = nlohmann::json;
 
@@ -12,11 +13,8 @@ namespace DemoParticles
     {
     public:
 
-        IScene(const DX::DeviceResources* deviceResources);
+        IScene(GfxDevice* device);
         virtual ~IScene();
-
-        //virtual void init();
-        //virtual void release();
 
         virtual void createDeviceDependentResources() = 0;
         virtual void createWindowSizeDependentResources() = 0;
@@ -31,7 +29,7 @@ namespace DemoParticles
 
     protected:
 
-        const DX::DeviceResources* m_deviceResources;
+        GfxDevice* m_gfxDevice;
 
     };
 }

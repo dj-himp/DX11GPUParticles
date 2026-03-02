@@ -5,56 +5,52 @@
 #include "Camera/Camera.h"
 #include "Common/VertexShader.h"
 #include "Common/PixelShader.h"
+#include "Gfx/DX11/DX11Device.h"   // escape hatch — partially migrated class
 
 using namespace DirectX::SimpleMath;
 
 namespace DemoParticles
 {
-    MengerRenderer::MengerRenderer(const DX::DeviceResources* deviceResources)
-        : IRenderable(deviceResources)
+    MengerRenderer::MengerRenderer(GfxDevice* device)
+        : IRenderable(device)
     {
-        
     }
 
-    void DemoParticles::MengerRenderer::createDeviceDependentResources()
+    void MengerRenderer::createDeviceDependentResources()
     {
+        auto* dr = static_cast<DX11Device*>(m_gfxDevice)->GetDeviceResources();
+
         m_quad = MeshFactory::getInstance().createQuad();
 
-        m_mengerShaderVS = std::make_unique<VertexShader>(m_deviceResources);
+        m_mengerShaderVS = std::make_unique<VertexShader>(dr);
         m_mengerShaderVS->load(L"RenderMenger_VS.cso", m_quad->getInputElements());
 
-        m_mengerShaderPS = std::make_unique<PixelShader>(m_deviceResources);
+        m_mengerShaderPS = std::make_unique<PixelShader>(dr);
         m_mengerShaderPS->load(L"RenderMenger_PS.cso");
     }
 
-    void DemoParticles::MengerRenderer::createWindowSizeDependentResources()
+    void MengerRenderer::createWindowSizeDependentResources()
     {
-        //NOTHING TO DO
     }
 
-    void DemoParticles::MengerRenderer::releaseDeviceDependentResources()
+    void MengerRenderer::releaseDeviceDependentResources()
     {
-        m_constantBuffer.Reset();
     }
 
-    void DemoParticles::MengerRenderer::update(DX::StepTimer const& /*timer*/, Camera* /*camera*/ /*= nullptr*/)
+    void MengerRenderer::update(DX::StepTimer const& /*timer*/, Camera* /*camera*/)
     {
-        
     }
 
-    void DemoParticles::MengerRenderer::render()
+    void MengerRenderer::render()
     {
-        auto context = m_deviceResources->GetD3DDeviceContext();
+        auto* dr = static_cast<DX11Device*>(m_gfxDevice)->GetDeviceResources();
+        auto context = dr->GetD3DDeviceContext();
 
-        // Each vertex is one instance of the VertexPositionUV struct.
         UINT stride = (UINT)m_quad->getVertexStride();
         UINT offset = 0;
         context->IASetVertexBuffers(0, 1, m_quad->getMesh(0)->getVertexBuffer().GetAddressOf(), &stride, &offset);
-
         context->IASetIndexBuffer(m_quad->getMesh(0)->getIndexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0);
-
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
         context->IASetInputLayout(m_mengerShaderVS->getInputLayout());
 
         context->VSSetShader(m_mengerShaderVS->getVertexShader(), nullptr, 0);

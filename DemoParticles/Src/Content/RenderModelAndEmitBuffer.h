@@ -3,21 +3,20 @@
 #include "IRenderable.h"
 
 #include "ShaderStructures.h"
+#include "Gfx/GfxShader.h"
+#include "Gfx/GfxBuffer.h"
+#include "Gfx/GfxTexture.h"
 
 namespace DemoParticles
 {
     class Model;
     class ModelLoader;
     class Camera;
-    class VertexShader;
-    class PixelShader;
-    class GeometryShader;
-    class ComputeShader;
 
     class RenderModelAndEmitBuffer : public IRenderable
     {
     public:
-        RenderModelAndEmitBuffer(const DX::DeviceResources* deviceResources);
+        RenderModelAndEmitBuffer(GfxDevice* device);
 
         void createDeviceDependentResources() override;
         void createWindowSizeDependentResources() override;
@@ -27,52 +26,49 @@ namespace DemoParticles
         void render() override;
         void RenderImGui(Camera* camera);
 
-        ID3D11UnorderedAccessView* getParticleUAV() { return m_particleUAV.Get(); }
-        ID3D11Buffer* getIndirectArgsBuffer() { return m_indirectDispatchArgsBuffer.Get(); }
+        GfxBuffer* getParticleBuffer()       { return m_particleBuffer.get(); }
+        GfxBuffer* getIndirectArgsBuffer()   { return m_indirectDispatchArgsBuffer.get(); }
 
         void setShowModel(bool showModel) { m_modelToEmitConstantBufferData.showModel = showModel; }
 
     private:
 
-        std::unique_ptr<ModelLoader> m_modelLoader; //TODO make a singleton or simple object not pointer
-        std::unique_ptr<Model> m_model;
-        
-        
-        
-        std::unique_ptr<Camera> m_camera;
+        std::unique_ptr<ModelLoader> m_modelLoader;
+        std::unique_ptr<Model>       m_model;
+        std::unique_ptr<Camera>      m_camera;
 
         DirectX::SimpleMath::Matrix m_world;
 
         DirectX::SimpleMath::Vector3 m_position = DirectX::SimpleMath::Vector3(0.0f);
 
-        WorldConstantBuffer m_constantBufferData;
-        std::unique_ptr<VertexShader> m_modelVS;
-        std::unique_ptr<PixelShader> m_modelPS;
-        std::unique_ptr<GeometryShader> m_modelGS;
-        std::unique_ptr<ComputeShader> m_modelResetArgsCS;
-        std::unique_ptr<ComputeShader> m_modelInitArgsCS;
-        std::unique_ptr<ComputeShader> m_modelEmitCS;
+        WorldConstantBuffer             m_constantBufferData;
+        std::unique_ptr<GfxVertexShader>   m_modelVS;
+        std::unique_ptr<GfxPixelShader>    m_modelPS;
+        std::unique_ptr<GfxGeometryShader> m_modelGS;
+        std::unique_ptr<GfxComputeShader>  m_modelResetArgsCS;
+        std::unique_ptr<GfxComputeShader>  m_modelInitArgsCS;
+        std::unique_ptr<GfxComputeShader>  m_modelEmitCS;
 
+        std::unique_ptr<GfxBuffer>                          m_particleBuffer;
+        std::unique_ptr<GfxBuffer>                          m_indirectDispatchArgsBuffer;
+        InitIndirectComputeArgs1DConstantBuffer              m_indirectDispatchArgsConstantBufferData;
+        std::unique_ptr<GfxBuffer>                          m_indirectDispatchArgsConstantBuffer;
 
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_particleBuffer;
-        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> m_particleUAV;
+        ModelToEmitConstantBuffer                           m_modelToEmitConstantBufferData;
+        std::unique_ptr<GfxBuffer>                          m_modelToEmitConstantBuffer;
 
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_indirectDispatchArgsBuffer;
-        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> m_indirectDispatchArgsUAV;
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_indirectDispatchArgsConstantBuffer;
-        InitIndirectComputeArgs1DConstantBuffer m_indirectDispatchArgsConstantBufferData;
+        SkinnedConstantBuffer                               m_skinnedConstantBufferData;
+        std::unique_ptr<GfxBuffer>                          m_skinnedConstantBuffer;
 
-        ModelToEmitConstantBuffer m_modelToEmitConstantBufferData;
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_modelToEmitConstantBuffer;
-
-        SkinnedConstantBuffer m_skinnedConstantBufferData;
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_skinnedConstantBuffer;
+        WorldConstantBuffer                                 m_worldConstantBufferData;
+        std::unique_ptr<GfxBuffer>                          m_worldConstantBuffer;
 
         DirectX::SimpleMath::Vector2 m_scaleDensity;
         DirectX::SimpleMath::Vector2 m_offsetDensity;
 
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_diffuseTextureSRV;
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_ilumTextureSRV;
+        // Textures from model — still ComPtr because ModelMesh is partially migrated
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>    m_diffuseTextureSRV;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>    m_ilumTextureSRV;
 
     };
 }

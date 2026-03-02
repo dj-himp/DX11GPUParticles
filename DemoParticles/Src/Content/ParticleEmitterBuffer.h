@@ -2,15 +2,15 @@
 #include "IParticleEmitter.h"
 
 #include "ShaderStructures.h"
+#include "Gfx/GfxShader.h"
+#include "Gfx/GfxBuffer.h"
 
 namespace DemoParticles
 {
-    class ComputeShader;
-
     class ParticleEmitterBuffer : public IParticleEmitter
     {
     public:
-        ParticleEmitterBuffer(const DX::DeviceResources* deviceResources, std::string names);
+        ParticleEmitterBuffer(GfxDevice* device, std::string name);
 
         virtual void createDeviceDependentResources() override;
 
@@ -22,20 +22,19 @@ namespace DemoParticles
         virtual void load(json& file) override;
         virtual std::string toString() override;
 
-        void setBuffer(Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> bufferUAV) { m_bufferUAV = bufferUAV; }
-
-        //TODO : maybe set that in this class
-        void setIndirectArgsBuffer(Microsoft::WRL::ComPtr<ID3D11Buffer> indirectArgsBuffer) { m_indirectArgsBuffer = indirectArgsBuffer; }
+        void setBuffer(GfxBuffer* buffer) { m_buffer = buffer; }
+        void setIndirectArgsBuffer(GfxBuffer* indirectArgsBuffer) { m_indirectArgsBuffer = indirectArgsBuffer; }
 
     private:
 
-        std::unique_ptr<ComputeShader>                      m_emitFromBufferParticles;
+        std::unique_ptr<GfxComputeShader>                   m_emitFromBufferParticles;
 
         EmitterFromBufferConstantBuffer                     m_emitterConstantBufferData;
-        Microsoft::WRL::ComPtr<ID3D11Buffer>                m_emitterConstantBuffer;
+        std::unique_ptr<GfxBuffer>                          m_emitterConstantBuffer;
 
-        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView>   m_bufferUAV;
-        Microsoft::WRL::ComPtr<ID3D11Buffer>                m_indirectArgsBuffer;
+        // Non-owning pointers — owned by SceneMenger (baked buffer)
+        GfxBuffer* m_buffer = nullptr;
+        GfxBuffer* m_indirectArgsBuffer = nullptr;
 
         bool m_needEmit = false;
     };
