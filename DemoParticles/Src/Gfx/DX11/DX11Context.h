@@ -54,6 +54,7 @@ namespace DemoParticles
         void SetViewport(float x, float y, float w, float h) override;
 
         void BindVSSRV(uint32_t slot, GfxBuffer*)       override;
+        void UnbindVSSRV(uint32_t slot)                 override;
         void BindPSSRV(uint32_t slot, GfxTexture2D*)    override;
         void BindPSSRV(uint32_t slot, GfxTexture3D*)    override;
         void BindPSSRV(uint32_t slot, GfxRenderTarget*) override;

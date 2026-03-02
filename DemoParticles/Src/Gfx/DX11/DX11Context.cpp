@@ -241,6 +241,12 @@ void DX11Context::BindVSSRV(uint32_t slot, GfxBuffer* buf)
     m_ctx->VSSetShaderResources(slot, 1, &raw);
 }
 
+void DX11Context::UnbindVSSRV(uint32_t slot)
+{
+    ID3D11ShaderResourceView* nullSRV = nullptr;
+    m_ctx->VSSetShaderResources(slot, 1, &nullSRV);
+}
+
 void DX11Context::BindPSSRV(uint32_t slot, GfxTexture2D* tex)
 {
     auto* raw = static_cast<DX11Texture2D*>(tex)->m_srv.Get();

@@ -27,11 +27,13 @@ struct ParticleIndexElement
 struct VertexObject
 {
     float3 position;
-    float4   color;
+    float4 color;
     float3 normal;
     float3 tangent;
     float3 bitangent;
     float2 uv;
+    float4 blendWeight;
+    uint   boneIndices; // 4 packed bytes matching BYTE boneIndices[4] in C++
 };
 
 cbuffer renderParticlesGlobals : register(b1)

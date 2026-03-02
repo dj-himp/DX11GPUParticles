@@ -172,10 +172,10 @@ std::unique_ptr<GfxBuffer> DX11Device::CreateBuffer(const GfxBufferDesc& desc)
         desc.usage == GfxBufferUsage::CounterBuffer)
     {
         D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-        srvDesc.ViewDimension         = D3D11_SRV_DIMENSION_BUFFEREX;
-        srvDesc.BufferEx.FirstElement = 0;
-        srvDesc.BufferEx.NumElements  = desc.byteWidth / desc.structureStride;
-        srvDesc.Format                = DXGI_FORMAT_UNKNOWN;
+        srvDesc.ViewDimension        = D3D11_SRV_DIMENSION_BUFFER;
+        srvDesc.Buffer.FirstElement  = 0;
+        srvDesc.Buffer.NumElements   = desc.byteWidth / desc.structureStride;
+        srvDesc.Format               = DXGI_FORMAT_UNKNOWN;
 
         DX::ThrowIfFailed(dev->CreateShaderResourceView(
             buf->m_buffer.Get(), &srvDesc, buf->m_srv.GetAddressOf()));

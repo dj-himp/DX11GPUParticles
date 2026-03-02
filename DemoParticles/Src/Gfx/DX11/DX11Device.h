@@ -2,6 +2,7 @@
 
 #include "Gfx/GfxDevice.h"
 #include "DX11RenderStates.h"
+#include "DX11Texture.h"
 #include <memory>
 #include <string>
 

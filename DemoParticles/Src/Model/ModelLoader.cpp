@@ -346,7 +346,7 @@ namespace DemoParticles
                 Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> indexSRV;
 
                 DX::ThrowIfFailed(
-                    m_deviceResources->GetD3DDevice()->CreateShaderResourceView(indexBuffer.Get(), &indexSRVDesc, &indexSRV)
+                    m_deviceResources->GetD3DDevice()->CreateShaderResourceView(indexBufferCreateSRV.Get(), &indexSRVDesc, &indexSRV)
                 );
 
                 modelMesh->setindexSRV(indexSRV);

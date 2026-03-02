@@ -317,7 +317,8 @@ namespace DemoParticles
         ctx->DrawInstancedIndirect(m_indirectDrawArgsBuffer.get());
 
         ctx->UnbindPSSRV(0);
-        // VS SRVs (slots 0,1) will be overwritten next frame; no explicit unbind in the Gfx API
+        ctx->UnbindVSSRV(0);
+        ctx->UnbindVSSRV(1);
         ctx->SetGeometryShader(nullptr);
 
         if (m_renderForceField)

@@ -73,6 +73,7 @@ public:
 
     // Bind SRVs to VS / PS
     virtual void BindVSSRV(uint32_t slot, GfxBuffer*)       = 0;
+    virtual void UnbindVSSRV(uint32_t slot)                 = 0;
     virtual void BindPSSRV(uint32_t slot, GfxTexture2D*)    = 0;
     virtual void BindPSSRV(uint32_t slot, GfxTexture3D*)    = 0;
     virtual void BindPSSRV(uint32_t slot, GfxRenderTarget*) = 0;  // bind RT as SRV in PS

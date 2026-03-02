@@ -37,6 +37,7 @@ namespace DemoParticles
         DirectX::SimpleMath::Vector3 m_position = DirectX::SimpleMath::Vector3(0.0f);
 
         WorldConstantBuffer m_constantBufferData;
+        Microsoft::WRL::ComPtr<ID3D11Buffer> m_constantBuffer;
 
         SkinnedConstantBuffer m_skinnedConstantBufferData;
         Microsoft::WRL::ComPtr<ID3D11Buffer> m_skinnedConstantBuffer;
