@@ -20,6 +20,7 @@ enum class GfxFormat
     R32G32B32_FLOAT,
     R32G32B32A32_FLOAT,
     D32_FLOAT,
+    R8G8B8A8_UINT,
 };
 
 // ---------------------------------------------------------------------------
@@ -45,6 +46,8 @@ enum class GfxBufferUsage
     CounterBuffer,        // structured buffer + SRV + plain UAV + counter UAV (COUNTER flag)
     IndirectArgs,         // DRAWINDIRECT_ARGS | UAV R32_UINT
     Staging,              // CPU_READ readback (for counter)
+    VertexBuffer,         // D3D11_BIND_VERTEX_BUFFER, immutable (requires initialData)
+    IndexBuffer,          // D3D11_BIND_INDEX_BUFFER,  immutable (requires initialData)
 };
 
 struct GfxBufferDesc

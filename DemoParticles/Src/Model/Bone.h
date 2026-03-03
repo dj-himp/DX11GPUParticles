@@ -1,20 +1,21 @@
 #pragma once
 
+#include <string>
+#include <vector>
+#include <SimpleMath.h>
+
 namespace DemoParticles
 {
-    class Bone
-    {
-    public:
-        Bone();
-        ~Bone();
 
-        std::string m_name;
-        DirectX::SimpleMath::Matrix m_offset;
-        DirectX::SimpleMath::Matrix m_localTransform;
-        DirectX::SimpleMath::Matrix m_globalTransform;
-        DirectX::SimpleMath::Matrix m_originalLocalTransform;
+struct Bone
+{
+    std::string                        name;
+    DirectX::SimpleMath::Matrix        offset;
+    DirectX::SimpleMath::Matrix        localTransform;
+    DirectX::SimpleMath::Matrix        globalTransform;
+    DirectX::SimpleMath::Matrix        originalLocalTransform;
+    Bone*                              parent   = nullptr;
+    std::vector<Bone*>                 children;
+};
 
-        Bone* m_parent;
-        std::vector<Bone*> m_childrens;
-    };
-}
+} // namespace DemoParticles

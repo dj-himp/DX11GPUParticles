@@ -148,6 +148,16 @@ std::unique_ptr<GfxBuffer> DX11Device::CreateBuffer(const GfxBufferDesc& desc)
         d.BindFlags      = 0;
         d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         break;
+
+    case GfxBufferUsage::VertexBuffer:
+        d.Usage     = D3D11_USAGE_IMMUTABLE;
+        d.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        break;
+
+    case GfxBufferUsage::IndexBuffer:
+        d.Usage     = D3D11_USAGE_IMMUTABLE;
+        d.BindFlags = D3D11_BIND_INDEX_BUFFER;
+        break;
     }
 
     D3D11_SUBRESOURCE_DATA initData = {};

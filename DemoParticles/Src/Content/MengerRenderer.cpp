@@ -1,11 +1,11 @@
 #include "pch.h"
 #include "MengerRenderer.h"
 
+#include "Model/MeshFactory.h"
 #include "Model/Model.h"
+#include "Model/ModelMesh.h"
 #include "Camera/Camera.h"
-#include "Common/VertexShader.h"
-#include "Common/PixelShader.h"
-#include "Gfx/DX11/DX11Device.h"   // escape hatch — partially migrated class
+#include "Gfx/GfxContext.h"
 
 using namespace DirectX::SimpleMath;
 
@@ -18,14 +18,13 @@ namespace DemoParticles
 
     void MengerRenderer::createDeviceDependentResources()
     {
-        auto* dr = static_cast<DX11Device*>(m_gfxDevice)->GetDeviceResources();
-
         m_quad = MeshFactory::getInstance().createQuad();
 
-        m_mengerShaderVS = std::make_unique<VertexShader>(dr);
-        m_mengerShaderVS->load(L"RenderMenger_VS.cso", m_quad->getInputElements());
+        const auto& elems = m_quad->getInputElements();
+        m_mengerShaderVS = m_gfxDevice->CreateVertexShader();
+        m_mengerShaderVS->load(L"RenderMenger_VS.cso", elems.data(), (uint32_t)elems.size());
 
-        m_mengerShaderPS = std::make_unique<PixelShader>(dr);
+        m_mengerShaderPS = m_gfxDevice->CreatePixelShader();
         m_mengerShaderPS->load(L"RenderMenger_PS.cso");
     }
 
@@ -43,24 +42,21 @@ namespace DemoParticles
 
     void MengerRenderer::render()
     {
-        auto* dr = static_cast<DX11Device*>(m_gfxDevice)->GetDeviceResources();
-        auto context = dr->GetD3DDeviceContext();
+        auto* ctx = m_gfxDevice->GetContext();
 
-        UINT stride = (UINT)m_quad->getVertexStride();
-        UINT offset = 0;
-        context->IASetVertexBuffers(0, 1, m_quad->getMesh(0)->getVertexBuffer().GetAddressOf(), &stride, &offset);
-        context->IASetIndexBuffer(m_quad->getMesh(0)->getIndexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0);
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context->IASetInputLayout(m_mengerShaderVS->getInputLayout());
+        GfxRenderStateDesc rs;
+        rs.blend  = GfxBlendPreset::Opaque;
+        rs.depth  = GfxDepthPreset::None;
+        rs.raster = GfxRasterPreset::CullNone;
+        ctx->SetRenderState(m_gfxDevice->GetRenderState(rs));
 
-        context->VSSetShader(m_mengerShaderVS->getVertexShader(), nullptr, 0);
-        context->PSSetShader(m_mengerShaderPS->getPixelShader(), nullptr, 0);
+        ctx->SetVertexShader(m_mengerShaderVS.get());
+        ctx->SetPixelShader(m_mengerShaderPS.get());
 
-        const float blendFactor[4] = { 0.f, 0.f, 0.f, 0.f };
-        context->OMSetBlendState(RenderStatesHelper::Opaque().Get(), blendFactor, 0xffffffff);
-        context->RSSetState(RenderStatesHelper::CullNone().Get());
-        context->OMSetDepthStencilState(RenderStatesHelper::DepthNone().Get(), 0);
-
-        context->DrawIndexed(m_quad->getMesh(0)->getIndexCount(), 0, 0);
+        ModelMesh& mesh = m_quad->getMesh(0);
+        ctx->SetTopology(mesh.topology);
+        ctx->SetVertexBuffer(0, mesh.vertexBuffer.get(), (uint32_t)m_quad->getVertexStride());
+        ctx->SetIndexBuffer(mesh.indexBuffer.get(), /*is32bit=*/true);
+        ctx->DrawIndexed((uint32_t)mesh.indexCount);
     }
 }

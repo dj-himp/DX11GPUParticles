@@ -22,6 +22,7 @@ static DXGI_FORMAT ToDXGIFormat(GfxFormat fmt)
     case GfxFormat::R32G32B32_FLOAT:        return DXGI_FORMAT_R32G32B32_FLOAT;
     case GfxFormat::R32G32B32A32_FLOAT:     return DXGI_FORMAT_R32G32B32A32_FLOAT;
     case GfxFormat::D32_FLOAT:              return DXGI_FORMAT_D32_FLOAT;
+    case GfxFormat::R8G8B8A8_UINT:         return DXGI_FORMAT_R8G8B8A8_UINT;
     default:                                return DXGI_FORMAT_UNKNOWN;
     }
 }

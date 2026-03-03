@@ -89,6 +89,11 @@ public:
     virtual void ClearDepth(GfxDepthTarget*, float depth = 1.0f) = 0;
 
     // Draw
+    // Indexed mesh draw
+    virtual void SetVertexBuffer(uint32_t slot, GfxBuffer*, uint32_t stride, uint32_t offset = 0) = 0;
+    virtual void SetIndexBuffer(GfxBuffer*, bool is32bit = true) = 0;
+    virtual void DrawIndexed(uint32_t indexCount, uint32_t startIndex = 0, int32_t baseVertex = 0) = 0;
+
     virtual void DrawInstanced(uint32_t vCount, uint32_t iCount,
                                uint32_t startV = 0, uint32_t startI = 0) = 0;
     virtual void DrawInstancedIndirect(GfxBuffer* args, uint32_t byteOffset = 0) = 0;

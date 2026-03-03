@@ -1,7 +1,5 @@
 ﻿#pragma once
 
-#include "Model/Model.h" //TO DO maybe remove this reference
-
 namespace DemoParticles
 {
     //__declspec(align(16))

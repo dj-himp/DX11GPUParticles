@@ -1,31 +1,36 @@
 #pragma once
 
+#include <string>
+#include <memory>
 #include <assimp/Importer.hpp>
 
 struct aiScene;
-struct aiNode;
 struct aiMesh;
 
 namespace DemoParticles
-{    
-    class Model;
+{
 
-    class ModelLoader
-    {
-    public:
+class GfxDevice;
+class Model;
+class ModelMesh;
+class ModelSkeleton;
 
-        ModelLoader(const DX::DeviceResources* deviceResources);
-        
-        std::unique_ptr<Model> load(const std::string fileName, const bool createSRV = false);
+class ModelLoader
+{
+public:
+    explicit ModelLoader(GfxDevice* device);
 
-    private:
+    // Loads a model from path. If createSRV is true, also creates StructuredReadWrite
+    // copies of vertex/index data usable as compute SRVs.
+    std::unique_ptr<Model> load(const std::string& path, bool createSRV = false);
 
-        void LoadMeshes(std::unique_ptr<Model>& model, const aiScene* scene, const bool createSRV);
-        void InitMesh(std::unique_ptr<Model>& model, const aiScene* scene, const bool createSRV);
-        int GetNoofInputElements(aiMesh* mesh);
+private:
+    std::unique_ptr<ModelMesh> buildMesh(const aiMesh*  mesh,
+                                         ModelSkeleton* skeleton,
+                                         bool           createSRV);
 
-        const DX::DeviceResources* m_deviceResources;
+    GfxDevice*       m_gfxDevice;
+    Assimp::Importer m_importer;
+};
 
-        Assimp::Importer m_importer;
-    };
-}
+} // namespace DemoParticles

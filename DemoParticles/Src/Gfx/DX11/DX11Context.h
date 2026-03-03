@@ -68,6 +68,10 @@ namespace DemoParticles
                                float b, float a) override;
         void ClearDepth(GfxDepthTarget*, float depth = 1.0f) override;
 
+        void SetVertexBuffer(uint32_t slot, GfxBuffer*, uint32_t stride, uint32_t offset = 0) override;
+        void SetIndexBuffer(GfxBuffer*, bool is32bit = true) override;
+        void DrawIndexed(uint32_t indexCount, uint32_t startIndex = 0, int32_t baseVertex = 0) override;
+
         void DrawInstanced(uint32_t vCount, uint32_t iCount,
                            uint32_t startV = 0, uint32_t startI = 0) override;
         void DrawInstancedIndirect(GfxBuffer* args, uint32_t byteOffset = 0) override;

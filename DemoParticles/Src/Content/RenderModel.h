@@ -1,59 +1,43 @@
 #pragma once
 
 #include "IRenderable.h"
-
 #include "ShaderStructures.h"
+#include "Gfx/GfxShader.h"
+#include "Gfx/GfxBuffer.h"
 
 namespace DemoParticles
 {
     class Model;
     class ModelLoader;
     class Camera;
-    class VertexShader;
-    class PixelShader;
 
     class RenderModel : public IRenderable
     {
     public:
         RenderModel(GfxDevice* device);
 
-        void createDeviceDependentResources() override;
-        void createWindowSizeDependentResources() override;
-        void releaseDeviceDependentResources() override;
+        void createDeviceDependentResources()       override;
+        void createWindowSizeDependentResources()   override {}
+        void releaseDeviceDependentResources()      override {}
 
         void update(DX::StepTimer const& timer, Camera* camera = nullptr) override;
-        void render() override;
-
-        void RenderImGui(Camera* camera) override;
+        void render()                               override;
+        void RenderImGui(Camera* camera)            override;
 
     private:
+        std::unique_ptr<ModelLoader>     m_modelLoader;
+        std::unique_ptr<Model>           m_model;
 
-        std::unique_ptr<ModelLoader> m_modelLoader;
-        std::unique_ptr<Model>       m_model;
-        std::unique_ptr<Camera>      m_camera;
+        std::unique_ptr<GfxVertexShader> m_modelVS;
+        std::unique_ptr<GfxPixelShader>  m_modelPS;
+        std::unique_ptr<GfxBuffer>       m_worldCB;
+        std::unique_ptr<GfxBuffer>       m_skinnedCB;
 
-        DirectX::SimpleMath::Matrix m_world;
+        WorldConstantBuffer   m_worldData   = {};
+        SkinnedConstantBuffer m_skinnedData = {};
+        DirectX::SimpleMath::Matrix m_world = DirectX::SimpleMath::Matrix::Identity;
 
-        DirectX::SimpleMath::Vector3 m_position = DirectX::SimpleMath::Vector3(0.0f);
-
-        WorldConstantBuffer m_constantBufferData;
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_constantBuffer;
-
-        SkinnedConstantBuffer m_skinnedConstantBufferData;
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_skinnedConstantBuffer;
-
-        std::unique_ptr<VertexShader> m_modelVS;
-        std::unique_ptr<PixelShader>  m_modelPS;
-
-        //TEMP
-        struct DebugBoneCS
-        {
-            int boneID = 0;
-
-            int pad[3];
-        };
-
-        DebugBoneCS m_debugBoneConstantBufferData;
-        Microsoft::WRL::ComPtr<ID3D11Buffer> m_debugBoneConstantBuffer;
+        // ImGui state
+        int m_animIndex = 0;
     };
 }

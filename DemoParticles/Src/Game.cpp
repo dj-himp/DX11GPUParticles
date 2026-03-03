@@ -56,7 +56,7 @@ void Game::Initialize(HWND window, int width, int height)
     m_gfxDevice->Init(window, width, height);
 
     //init MeshFactory
-    MeshFactory::getInstance().setDeviceResources(m_gfxDevice->GetDeviceResources());
+    MeshFactory::getInstance().setGfxDevice(m_gfxDevice.get());
 
     DebugRenderer::instance().pushBackModel(MeshFactory::getInstance().createAxis());
 
@@ -215,7 +215,7 @@ void Game::CreateDeviceDependentResources()
 {
     RenderStatesHelper::instance().init(m_gfxDevice->GetDeviceResources());
 
-    DebugRenderer::instance().setDeviceResources(m_gfxDevice->GetDeviceResources());
+    DebugRenderer::instance().setGfxDevice(m_gfxDevice.get());
     DebugRenderer::instance().createDeviceDependentResources();
 
     m_sceneMenger->createDeviceDependentResources();

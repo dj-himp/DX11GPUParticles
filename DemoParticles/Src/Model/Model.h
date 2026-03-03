@@ -1,59 +1,51 @@
 #pragma once
-#include "ModelMesh.h"
 
-#include "ModelAnimator.h"
+#include <vector>
+#include <memory>
+#include <SimpleMath.h>
+#include "ModelMesh.h"
+#include "ModelSkeleton.h"
+#include "Gfx/GfxShader.h"   // GfxInputElement
 
 namespace DemoParticles
 {
 
-    class Model
-    {
-    public:
+class Model
+{
+public:
+    Model() = default;
 
-        Model(const DX::DeviceResources* deviceResources);
+    // Mesh parts
+    ModelMesh& addMesh();
+    size_t     getMeshCount()  const { return m_meshes.size(); }
+    ModelMesh& getMesh(size_t i)     { return *m_meshes[i]; }
 
-        DirectX::SimpleMath::Vector3 getAaBoxMin() { return m_aaBoxMin; }
-        void setAaBoxMin(DirectX::SimpleMath::Vector3 aaboxMin) { m_aaBoxMin = aaboxMin; }
+    // Vertex layout (shared by all mesh parts)
+    void setVertexStride(size_t s)                         { m_vertexStride = s; }
+    size_t getVertexStride()                         const { return m_vertexStride; }
+    void setInputElements(std::vector<GfxInputElement> e)  { m_inputElements = std::move(e); }
+    const std::vector<GfxInputElement>& getInputElements() const { return m_inputElements; }
 
-        DirectX::SimpleMath::Vector3 getAaBoxMax() { return m_aaBoxMax; }
-        void setAaBoxMax(DirectX::SimpleMath::Vector3 aaboxMax) { m_aaBoxMax = aaboxMax; }
+    // Animation
+    bool           isAnimated()  const { return m_isAnimated; }
+    void           setAnimated(bool a) { m_isAnimated = a; }
+    ModelSkeleton* getSkeleton()       { return m_skeleton.get(); }
+    ModelSkeleton* initSkeleton();     // creates + returns m_skeleton
 
-        DirectX::SimpleMath::Vector3 getAaBoxCentre() { return m_aaBoxCentre; }
-        void setAaBoxCentre(DirectX::SimpleMath::Vector3 aaboxCentre) { m_aaBoxCentre = aaboxCentre; }
+    // Bounding box
+    void setAabb(DirectX::SimpleMath::Vector3 mn, DirectX::SimpleMath::Vector3 mx)
+    { m_aabbMin = mn; m_aabbMax = mx; }
+    DirectX::SimpleMath::Vector3 getAabbMin() const { return m_aabbMin; }
+    DirectX::SimpleMath::Vector3 getAabbMax() const { return m_aabbMax; }
 
-        //std::vector<ShaderResourceView> getDiffuses();
-        
-        std::unique_ptr<ModelMesh>& AddMesh();
-        void SetAABox(DirectX::SimpleMath::Vector3 min, DirectX::SimpleMath::Vector3 max);
+private:
+    std::vector<std::unique_ptr<ModelMesh>> m_meshes;
+    std::unique_ptr<ModelSkeleton>          m_skeleton;
+    std::vector<GfxInputElement>            m_inputElements;
+    size_t                                  m_vertexStride = 0;
+    bool                                    m_isAnimated   = false;
+    DirectX::SimpleMath::Vector3            m_aabbMin;
+    DirectX::SimpleMath::Vector3            m_aabbMax;
+};
 
-        void setInputElements(std::vector<D3D11_INPUT_ELEMENT_DESC> inputElements) { m_inputElements = inputElements; }
-        const std::vector<D3D11_INPUT_ELEMENT_DESC> getInputElements() { return m_inputElements; }
-
-        void setVertexStride(size_t stride) { m_vertexStride = stride; }
-        size_t getVertexStride() { return m_vertexStride; }
-
-        const size_t getMeshCount() { return m_meshes.size(); }
-        const std::unique_ptr<ModelMesh>& getMesh(int index) { return m_meshes[index]; }
-
-        std::unique_ptr<ModelAnimator>& getAnimator() { return m_animator; }
-
-        bool isAnimated() const { return m_isAnimated; }
-        void setAnimated(bool animated) { m_isAnimated = animated; }
-
-    private:
-        const DX::DeviceResources* m_deviceResources;
-
-        std::vector<std::unique_ptr<ModelMesh>> m_meshes;
-        
-        std::vector<D3D11_INPUT_ELEMENT_DESC> m_inputElements;
-        size_t m_vertexStride;
-
-        DirectX::SimpleMath::Vector3 m_aaBoxMin;
-        DirectX::SimpleMath::Vector3 m_aaBoxMax;
-        DirectX::SimpleMath::Vector3 m_aaBoxCentre;
-
-        std::unique_ptr<ModelAnimator> m_animator;
-
-        bool m_isAnimated = false;
-    };
-}
+} // namespace DemoParticles

@@ -5,7 +5,7 @@
 #include "Model/Model.h"
 #include "Camera/Camera.h"
 #include "Gfx/GfxContext.h"
-#include "Gfx/DX11/DX11Device.h"
+#include "Model/ModelMesh.h"
 
 using namespace DirectX;
 using namespace DirectX::SimpleMath;
@@ -33,9 +33,7 @@ namespace DemoParticles
 
     void ParticleEmitterMesh::createDeviceDependentResources()
     {
-        // ModelLoader is not yet migrated — use escape hatch to get DeviceResources
-        auto* dx11Device = static_cast<DX11Device*>(m_gfxDevice);
-        m_modelLoader = std::make_unique<ModelLoader>(dx11Device->GetDeviceResources());
+        m_modelLoader = std::make_unique<ModelLoader>(m_gfxDevice);
         //m_model = m_modelLoader->load("CatMac.fbx");
         //m_model = m_modelLoader->load("TrexByJoel3d.fbx", true);
         //m_model = m_modelLoader->load("deer.fbx");
@@ -108,22 +106,16 @@ namespace DemoParticles
         ctx->BindConstantBuffer(4, m_emitterConstantBuffer.get(), GfxStage_CS);
         ctx->SetComputeShader(m_emitParticles.get());
 
-        // Escape hatch: ModelMesh SRVs are still raw ComPtr<ID3D11ShaderResourceView>
-        // (ModelMesh is not yet migrated to the Gfx abstraction layer)
-        auto* rawCtx = static_cast<DX11Device*>(m_gfxDevice)->GetRawContext();
-        ID3D11ShaderResourceView* vertexSRV = m_model->getMesh(m_currentMeshPart)->getVertexSRV().Get();
-        ID3D11ShaderResourceView* indexSRV  = m_model->getMesh(m_currentMeshPart)->getIndexSRV().Get();
-        rawCtx->CSSetShaderResources(0, 1, &vertexSRV);
-        rawCtx->CSSetShaderResources(1, 1, &indexSRV);
+        ModelMesh& mesh = m_model->getMesh((size_t)m_currentMeshPart);
+        ctx->BindComputeSRV(0, mesh.vertexSRV.get());
+        ctx->BindComputeSRV(1, mesh.indexSRV.get());
 
         //maxSpawn / 256 as group max so and in shader it's 256 so we spawn maxspawn aligned to 256 threads
         ctx->Dispatch(DX::align(m_emitterConstantBufferData.maxSpawn, 256) / 256, 1, 1);
         ctx->SetComputeShader(nullptr);
 
-        // Unbind SRVs
-        ID3D11ShaderResourceView* nullSRV = nullptr;
-        rawCtx->CSSetShaderResources(0, 1, &nullSRV);
-        rawCtx->CSSetShaderResources(1, 1, &nullSRV);
+        ctx->UnbindComputeSRV(0);
+        ctx->UnbindComputeSRV(1);
     }
 
     void ParticleEmitterMesh::RenderImGui(Camera* camera)

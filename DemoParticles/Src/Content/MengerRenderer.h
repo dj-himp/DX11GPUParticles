@@ -2,14 +2,14 @@
 
 #include "IRenderable.h"
 
-#include "../Model/MeshFactory.h"
 #include "ShaderStructures.h"
+#include "Gfx/GfxShader.h"
+#include "Gfx/GfxBuffer.h"
 
 namespace DemoParticles
 {
     class Camera;
-    class VertexShader;
-    class PixelShader;
+    class Model;
 
     class MengerRenderer : public IRenderable
     {
@@ -25,11 +25,10 @@ namespace DemoParticles
 
     private:
 
-        std::unique_ptr<MeshFactory> m_meshFactory;
-        std::unique_ptr<Model>       m_quad;
+        std::unique_ptr<Model>           m_quad;
 
-        std::unique_ptr<VertexShader> m_mengerShaderVS;
-        std::unique_ptr<PixelShader>  m_mengerShaderPS;
+        std::unique_ptr<GfxVertexShader> m_mengerShaderVS;
+        std::unique_ptr<GfxPixelShader>  m_mengerShaderPS;
 
         DirectX::SimpleMath::Matrix m_posScale;
     };

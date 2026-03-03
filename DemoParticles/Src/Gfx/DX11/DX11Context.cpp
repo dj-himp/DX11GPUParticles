@@ -313,6 +313,27 @@ void DX11Context::ClearDepth(GfxDepthTarget* dt, float depth)
 }
 
 // ---------------------------------------------------------------------------
+// Indexed mesh draw
+
+void DX11Context::SetVertexBuffer(uint32_t slot, GfxBuffer* buf, uint32_t stride, uint32_t offset)
+{
+    ID3D11Buffer* raw = static_cast<DX11Buffer*>(buf)->m_buffer.Get();
+    m_ctx->IASetVertexBuffers(slot, 1, &raw, &stride, &offset);
+}
+
+void DX11Context::SetIndexBuffer(GfxBuffer* buf, bool is32bit)
+{
+    ID3D11Buffer* raw = static_cast<DX11Buffer*>(buf)->m_buffer.Get();
+    DXGI_FORMAT fmt   = is32bit ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT;
+    m_ctx->IASetIndexBuffer(raw, fmt, 0);
+}
+
+void DX11Context::DrawIndexed(uint32_t indexCount, uint32_t startIndex, int32_t baseVertex)
+{
+    m_ctx->DrawIndexed(indexCount, startIndex, baseVertex);
+}
+
+// ---------------------------------------------------------------------------
 // Draw
 
 void DX11Context::DrawInstanced(uint32_t vCount, uint32_t iCount, uint32_t startV, uint32_t startI)

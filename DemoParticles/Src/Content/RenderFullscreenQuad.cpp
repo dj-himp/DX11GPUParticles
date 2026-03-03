@@ -2,10 +2,9 @@
 #include "RenderFullscreenQuad.h"
 
 #include "Model/Model.h"
+#include "Model/ModelMesh.h"
 #include "Camera/Camera.h"
 #include "Gfx/GfxContext.h"
-#include "Gfx/DX11/DX11Device.h"    // escape: vertex/index from ModelMesh
-#include "Gfx/DX11/DX11Shader.h"    // loadWithDX11Layout + raw getInputLayout
 
 using namespace DirectX::SimpleMath;
 
@@ -20,9 +19,9 @@ namespace DemoParticles
     {
         m_quad = MeshFactory::getInstance().createQuad();
 
+        const auto& elems = m_quad->getInputElements();
         m_quadVS = m_gfxDevice->CreateVertexShader();
-        static_cast<DX11VertexShader*>(m_quadVS.get())
-            ->loadWithDX11Layout(L"RenderQuad_VS.cso", m_quad->getInputElements());
+        m_quadVS->load(L"RenderQuad_VS.cso", elems.data(), (uint32_t)elems.size());
 
         m_quadPS = m_gfxDevice->CreatePixelShader();
         m_quadPS->load(L"RenderQuad_PS.cso");
@@ -51,21 +50,9 @@ namespace DemoParticles
 
     void RenderFullscreenQuad::render()
     {
-        auto* ctx    = m_gfxDevice->GetContext();
-        // Escape: vertex/index buffers still in ModelMesh as ComPtr<ID3D11Buffer>
-        auto* rawCtx = static_cast<DX11Device*>(m_gfxDevice)->GetRawContext();
+        auto* ctx = m_gfxDevice->GetContext();
 
         ctx->UpdateConstantBuffer(m_constantBuffer.get(), &m_constantBufferData, sizeof(m_constantBufferData));
-
-        UINT stride = (UINT)m_quad->getVertexStride();
-        UINT offset = 0;
-        rawCtx->IASetVertexBuffers(0, 1, m_quad->getMesh(0)->getVertexBuffer().GetAddressOf(), &stride, &offset);
-        rawCtx->IASetIndexBuffer(m_quad->getMesh(0)->getIndexBuffer().Get(), DXGI_FORMAT_R32_UINT, 0);
-        rawCtx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        rawCtx->IASetInputLayout(static_cast<DX11VertexShader*>(m_quadVS.get())->getInputLayout());
-
-        ctx->SetVertexShader(m_quadVS.get());
-        ctx->BindConstantBuffer(1, m_constantBuffer.get(), GfxStage_VS);
 
         GfxRenderStateDesc rsDesc;
         rsDesc.raster = GfxRasterPreset::CullCCW;
@@ -73,14 +60,19 @@ namespace DemoParticles
         rsDesc.blend  = GfxBlendPreset::Opaque;
         ctx->SetRenderState(m_gfxDevice->GetRenderState(rsDesc));
 
+        ctx->SetVertexShader(m_quadVS.get());
+        ctx->SetPixelShader(m_quadPS.get());
+        ctx->BindConstantBuffer(1, m_constantBuffer.get(), GfxStage_VS);
         ctx->SetSampler(0, m_pointSamplerState, GfxStage_PS);
 
         if (m_textureRT)
             ctx->BindPSSRV(0, m_textureRT);
 
-        ctx->SetPixelShader(m_quadPS.get());
-
-        rawCtx->DrawIndexed(m_quad->getMesh(0)->getIndexCount(), 0, 0);
+        ModelMesh& mesh = m_quad->getMesh(0);
+        ctx->SetTopology(mesh.topology);
+        ctx->SetVertexBuffer(0, mesh.vertexBuffer.get(), (uint32_t)m_quad->getVertexStride());
+        ctx->SetIndexBuffer(mesh.indexBuffer.get(), /*is32bit=*/true);
+        ctx->DrawIndexed((uint32_t)mesh.indexCount);
 
         ctx->UnbindPSSRV(0);
     }

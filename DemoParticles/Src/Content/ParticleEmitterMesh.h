@@ -29,8 +29,6 @@ namespace DemoParticles
 
         std::unique_ptr<ModelLoader> m_modelLoader;
         std::unique_ptr<Model>       m_model;
-        // Mesh SRV stays as ComPtr — ModelMesh owns it (partially migrated dependency)
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_meshSRV;
 
         std::unique_ptr<GfxComputeShader>                   m_emitParticles;
 
